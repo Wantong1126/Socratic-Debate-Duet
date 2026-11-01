@@ -206,29 +206,55 @@ class CheckVoice:
     """Independent queued speech; never blocks acquisition or changes music."""
     def __init__(self):
         self.messages = queue.Queue()
+        self.lock = threading.Lock()
+        self.generation = 0
+        self.process = None
         self.worker = threading.Thread(target=self._run, daemon=True)
         self.worker.start()
 
     def say(self, text):
-        self.messages.put(text)
+        with self.lock:
+            self.messages.put((self.generation, text))
+
+    def cancel(self):
+        """Discard queued instructions and stop speech before a silent stage."""
+        with self.lock:
+            self.generation += 1
+            if self.process is not None and self.process.poll() is None:
+                self.process.terminate()
 
     def _run(self):
         while True:
-            text = self.messages.get()
-            if text is None:
+            message = self.messages.get()
+            if message is None:
                 return
+            generation, text = message
             script = ("Add-Type -AssemblyName System.Speech; "
                 "$voice = New-Object System.Speech.Synthesis.SpeechSynthesizer; "
                 "$chinese = $voice.GetInstalledVoices() | Where-Object { $_.Enabled -and $_.VoiceInfo.Culture.Name -like 'zh*' } | Select-Object -First 1; "
                 "if ($chinese) { $voice.SelectVoice($chinese.VoiceInfo.Name) }; "
                 "$voice.Speak('" + text.replace("'", "''") + "'); $voice.Dispose()")
             try:
-                subprocess.run(['powershell', '-NoProfile', '-EncodedCommand',
-                    base64.b64encode(script.encode('utf-16-le')).decode('ascii')],
-                    creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0),
-                    stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, check=True, timeout=15)
+                with self.lock:
+                    if generation != self.generation:
+                        continue
+                    self.process = process = subprocess.Popen(['powershell', '-NoProfile', '-EncodedCommand',
+                        base64.b64encode(script.encode('utf-16-le')).decode('ascii')],
+                        creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0),
+                        stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+                try:
+                    _, error = process.communicate(timeout=15)
+                except subprocess.TimeoutExpired:
+                    process.kill()
+                    process.communicate()
+                    raise
+                if process.returncode and generation == self.generation:
+                    raise subprocess.CalledProcessError(process.returncode, 'speech', stderr=error)
             except (OSError, subprocess.SubprocessError) as exc:
                 print(f'ALPHA CHECK VOICE unavailable: {exc}', flush=True)
+            finally:
+                with self.lock:
+                    self.process = None
 
     def close(self):
         self.messages.put(None)
@@ -692,8 +718,9 @@ def main(argv=None):
     parser.add_argument('--input', choices=EnergyProcessor.INPUTS, default='f3_energy',
         help='f3_energy (existing) or posterior_alpha (P3/P4 absolute 8-13 Hz power)')
     parser.add_argument('--session', type=Path)
-    parser.add_argument('--start', type=float)
-    parser.add_argument('--duration', type=float)
+    parser.add_argument('--start', type=float,
+        help='replay start in seconds; association replay uses time since the first recorded raw sample')
+    parser.add_argument('--duration', type=float, help='replay duration in seconds from --start')
     parser.add_argument('--reimagination', '--invitation', dest='invitation', action='store_true')
     parser.add_argument('--reimagination-source', choices=('audience','peer_A','peer_B','operator'), default='operator')
     parser.add_argument('--diagnostic', action='store_true')

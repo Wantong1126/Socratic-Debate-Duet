@@ -1,13 +1,14 @@
 {
-  "version": "association-v1-initial-20261012",
+  "version": "association-v2-short-gap-20261101",
   "order": ["alpha", "blink", "jaw"],
   "manual_seconds": 24.0,
   "preflight_seconds": 3.0,
   "outage_seconds": 1.0,
   "calibration_timeout_seconds": 180.0,
   "gap_seconds": 0.1,
+  "recoverable_gap_seconds": 0.2,
   "missing_sample_tolerance": 25.0,
-  "timestamp_policy": "preserve original sample order and LSL stamps; allow known GUI packet interpolation jitter below 100ms; larger gaps invalidate/reset; sample-clock coverage never uses JSONL write time",
+  "timestamp_policy": "preserve original sample order and LSL stamps; formal blink/jaw gaps over 100ms through 200ms retain frozen calibration but suppress control for at least 250ms; longer gaps reset; sustained invalid control aborts after 1s; sample-clock coverage never uses JSONL write time",
   "top_threshold": 0.98,
   "alpha": {"condition_seconds": 20.0, "repeats": 3},
   "blink": {

@@ -261,7 +261,9 @@ class MappingTests(unittest.TestCase):
         self.assertEqual(check.advance(21, True), [('eyes_closed', 21)])
 
     def test_alpha_check_voice_uses_independent_ordered_speech(self):
-        with patch('src.sdd.mapping_audition.subprocess.run') as speak:
+        with patch('src.sdd.mapping_audition.subprocess.Popen') as speak:
+            speak.return_value.communicate.return_value = (None, b'')
+            speak.return_value.returncode = 0
             voice = CheckVoice()
             prompts = ['\u7b2c1\u8f6e, \u7741\u773c', '\u7b2c1\u8f6e, \u95ed\u773c', '\u7ed3\u675f']
             for prompt in prompts:

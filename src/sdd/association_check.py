@@ -64,6 +64,8 @@ def load_processing(path):
     config = tomllib.loads((ROOT/'config/live_eeg.toml').read_text(encoding='utf-8'))
     config['association'] = json.loads(Path(path).read_text(encoding='utf-8'))
     c = config['association']
+    if not c['gap_seconds'] < c.get('recoverable_gap_seconds', .2) < c['outage_seconds']:
+        raise ValueError('recoverable_gap_seconds must be between gap_seconds and outage_seconds')
     if sorted(c['order']) != ['alpha', 'blink', 'jaw']:
         raise ValueError('association order must contain alpha, blink and jaw once')
     for key in ('manual_seconds', 'preflight_seconds', 'outage_seconds', 'calibration_timeout_seconds', 'gap_seconds'):
@@ -293,6 +295,7 @@ def make_summary(checks, processor, markers, controls, statuses, mode, raw_times
         'raw causal recomputation/acquisition; sent parameters do not establish listening or association success',
         blink_accuracy='unknown: no ground-truth action annotations', checks={})
     c = processor.config['association']
+    result['short_timestamp_gaps'] = processor.gaps
     for name in checks:
         rows = [r for r in processor.rows if r['input'] == name]
         valid = [r for r in rows if r['valid']]
@@ -424,6 +427,30 @@ def recompute_recording(directory, checks, fallback_config):
     return source, processor, markers, statuses
 
 
+def announce_prompt(check, text, voice):
+    displayed = time.monotonic()
+    print(text, flush=True)
+    spoken = voice_text(check, text) if check == 'alpha' and voice is not None else None
+    if spoken is not None:
+        voice.say(spoken)
+    elif voice is not None:
+        voice.cancel()
+    return dict(text_display_at_monotonic=displayed, voice_text=spoken,
+        voice_queued_at_monotonic=time.monotonic() if spoken is not None else None,
+        voice_started_at_monotonic=None, voice_started='unknown' if spoken is not None else 'disabled')
+
+
+def clip_replay_segments(segments, start=None, duration=None):
+    start = 0. if start is None else start
+    if not np.isfinite(start) or start < 0:
+        raise ValueError('--start must be finite and nonnegative (raw sample seconds)')
+    if duration is not None and (not np.isfinite(duration) or duration <= 0):
+        raise ValueError('--duration must be finite and positive')
+    end = float('inf') if duration is None else start+duration
+    return [dict(s, start=max(s['start'], start), end=min(s['end'], end))
+            for s in segments if min(s['end'], end) > max(s['start'], start)]
+
+
 def replay_segments(processor, markers, checks, statuses, end):
     segments = []
     for name in checks:
@@ -517,8 +544,9 @@ def run_association(args, sound_config):
         raise ValueError('association check cannot combine with --alpha-check-output, reimagination, --render-all or --actions')
     if args.check_output is None:
         raise ValueError('association check requires --check-output PATH (recording or replay/inspect report directory)')
-    if args.start is not None or args.duration is not None:
+    if args.mode != 'replay' and (args.start is not None or args.duration is not None):
         raise ValueError('association check chooses stages automatically; use --check-seconds only for manual demonstrations')
+    clip_replay_segments([], args.start, args.duration)
     if args.check_seconds is not None and args.mode != 'manual':
         raise ValueError('--check-seconds applies only to manual sound demonstrations')
     if args.inspect and args.mode != 'replay':
@@ -555,12 +583,12 @@ def run_association(args, sound_config):
         monotonic_origin=origin, wall_origin=time.time(), allow_live_recording=args.mode == 'live',
         extra_metadata=dict(actual_montage=montage, stream_metadata=asdict(metadata) if metadata else None,
             audition_session_config=sound_config, association_checks=checks,
-            voice_onset_policy='unknown; text display and queue time measured separately'))
+            voice_onset_policy='blink/jaw disabled; alpha onset unknown, text display and queue time measured separately'))
     sound, voice = None, None
     protocol = Protocol(checks, config, args.mode == 'manual', args.check_seconds)
     raw_times, preflight = [], []
     raw_origin, last_raw_wall, last_sample_t = None, None, 0.
-    marker_cursor = feature_cursor = event_cursor = reset_cursor = 0
+    marker_cursor = feature_cursor = event_cursor = reset_cursor = gap_cursor = 0
     next_status, next_control, next_manual_event = 0., 0., 2.
     failed = None
     latest = None
@@ -577,21 +605,14 @@ def run_association(args, sound_config):
             if marker['action'] == 'start':
                 processor.set_phase(marker['check'], marker['phase'], marker['sample_t'])
                 sound.cancel()
-                text_at = time.monotonic()
-                print(marker['text'], flush=True)
-                spoken = voice_text(marker['check'], marker['text'])
-                voice.say(spoken)
-                marker.update(text_display_at_monotonic=text_at,
-                    voice_text=spoken,
-                    voice_queued_at_monotonic=time.monotonic(), voice_started_at_monotonic=None,
-                    voice_started='unknown')
+                marker.update(announce_prompt(marker['check'], marker['text'], voice))
             record('association_marker', marker)
         marker_cursor = len(protocol.markers)
 
     try:
         sound = SoundTransport(output, sound_config, sid)
         record('receiver_transport', dict(control_port=sound.port, server_port=sound.server_port))
-        voice = CheckVoice()
+        voice = CheckVoice() if 'alpha' in checks else None
         if inlet:
             inlet.flush()
         preflight_started = time.monotonic()
@@ -689,6 +710,12 @@ def run_association(args, sound_config):
                                 protocol.enter(now, last_sample_t)
                                 flush_markers()
                         reset_cursor = len(processor.resets)
+                        for gap in processor.gaps[gap_cursor:]:
+                            record('processor_short_gap', gap)
+                            print(f'SHORT RAW GAP {gap["duration_seconds"]*1000:.1f}ms '
+                                  f'{gap["check"]}/{gap["phase"]}; waiting for valid samples', flush=True)
+                            sound.cancel(clear_mapping=True)
+                        gap_cursor = len(processor.gaps)
                 elif protocol.stage_started is None and now-preflight_started >= config['association']['calibration_timeout_seconds']:
                     while not protocol.done:
                         protocol.unavailable('no_fresh_raw_samples', now, last_sample_t)
@@ -773,7 +800,11 @@ def run_association(args, sound_config):
         if not protocol.done:
             protocol.abort('stopped_before_protocol_end')
         if inlet:
-            inlet.close_stream()
+            reasons = ', '.join(f'{name}={s["status"]}:{s["reason"]}' for name, s in protocol.status.items())
+            print('ACQUISITION STOP '+reasons+'; releasing LSL inlet.', flush=True)
+            # The pylsl destructor releases the inlet cleanly. On liblsl 1.17.7,
+            # explicit close_stream() emits a misleading transmission error.
+            inlet = None
         # Save evidence before receiver shutdown; even audio cleanup failures
         # cannot discard raw or the acquisition outcome.
         summary = make_summary(checks, processor, protocol.markers,
@@ -781,7 +812,7 @@ def run_association(args, sound_config):
         (output/'association_check_summary.json').write_text(json.dumps(summary, ensure_ascii=False, indent=2), encoding='utf-8')
         record('association_result', summary)
         record('personal_calibration', {name: processor.bounds(name) for name in checks})
-        if voice:
+        if voice and processor.check == 'alpha':
             voice.say('结束。')
             record('voice_prompt', dict(text='结束。', voice_queued_at_monotonic=time.monotonic(),
                 voice_started_at_monotonic=None, voice_started='unknown'))
@@ -839,28 +870,32 @@ def run_recording(args, sound_config, fallback_config, checks, output):
     controls = saved_controls(args.session) if args.inspect else []
     stopped = False
     replay_prompts = []
+    segments = []
+    last_replay_check = None
     try:
-        segments = replay_segments(processor, markers, checks, statuses, float(source.relative[-1]))
+        segments = clip_replay_segments(
+            replay_segments(processor, markers, checks, statuses, float(source.relative[-1])),
+            args.start, args.duration)
+        (output/'replay_segments.json').write_text(json.dumps(segments, indent=2), encoding='utf-8')
+        if not segments:
+            print('No valid replay stages overlap the requested raw sample time range.', flush=True)
         if not args.inspect and segments:
             sound = SoundTransport(output, sound_config, 'association-replay-'+uuid.uuid4().hex[:12])
-            voice = CheckVoice()
+            voice = CheckVoice() if any(s['check'] == 'alpha' for s in segments) else None
             for segment in segments:
                 name = segment['check']
+                last_replay_check = name
                 print(f'REPLAY {name}/{segment["phase"]} sample {segment["start"]:.3f}-{segment["end"]:.3f}s', flush=True)
-                displayed_at = time.monotonic()
-                spoken = voice_text(name, prompt_text(name, segment['phase']))
-                voice.say(spoken)
                 replay_prompts.append(dict(segment, text=prompt_text(name, segment['phase']),
-                    voice_text=spoken, text_display_at_monotonic=displayed_at,
-                    voice_queued_at_monotonic=time.monotonic(), voice_started_at_monotonic=None,
-                    voice_started='unknown'))
+                    **announce_prompt(name, prompt_text(name, segment['phase']), voice)))
                 sound.cancel()
                 start = time.monotonic()
-                rows = sorted([r for r in processor.rows if r['input'] == name and segment['start'] <= r['t'] <= segment['end']], key=lambda r: r['t'])
+                rows = sorted([r for r in processor.rows if r['input'] == name and segment['start']-.5 <= r['t'] <= segment['end']], key=lambda r: r['t'])
                 events = sorted([e for e in processor.events if e['valid'] and segment['start'] <= e['t'] < segment['end']], key=lambda e: e['t']) if name == 'blink' else []
                 ri = ei = 0
                 latest = None
                 next_control = start
+                next_status = start
                 while True:
                     now = time.monotonic()
                     at = segment['start']+now-start
@@ -870,6 +905,9 @@ def run_recording(args, sound_config, fallback_config, checks, output):
                         break
                     if at > min(segment['end'], source.relative[-1]):
                         break
+                    if now >= next_status:
+                        print(f'PLAYHEAD raw={at:.3f}s phase={segment["phase"]}', flush=True)
+                        next_status = now+1
                     while ri < len(rows) and rows[ri]['t'] <= at:
                         latest = rows[ri]
                         ri += 1
@@ -886,15 +924,18 @@ def run_recording(args, sound_config, fallback_config, checks, output):
                             row = sound.event(event, processor.config, now, event['t'], at-event['t'])
                             if row:
                                 controls.append(row)
+                                print(f'BLINK raw={event["t"]:.3f}s id={event["event_id"]} '
+                                      f'dip={row["packet"][5]:+.1f}dB rebound={row["packet"][6]:+.1f}dB', flush=True)
                         ei += 1
                     time.sleep(.01)
                 if stopped:
                     break
     finally:
-        if voice:
+        if voice and last_replay_check == 'alpha':
             voice.say('重放结束。')
             replay_prompts.append(dict(text='重放结束。', voice_queued_at_monotonic=time.monotonic(),
                 voice_started_at_monotonic=None, voice_started='unknown'))
+        if voice:
             voice.close()
         if sound:
             sound.close()
@@ -902,6 +943,7 @@ def run_recording(args, sound_config, fallback_config, checks, output):
         summary['source_recording'] = str(args.session.resolve())
         summary['playback_stopped_early'] = stopped
         summary['audio_started'] = sound is not None
+        summary['requested_raw_range'] = dict(start=args.start, duration=args.duration)
         summary['music_ranges_source'] = 'original recorded sent controls' if args.inspect else 'controls sent during this replay'
         (output/'association_check_summary.json').write_text(json.dumps(summary, ensure_ascii=False, indent=2), encoding='utf-8')
         with (output/'sent_controls.jsonl').open('x', encoding='utf-8') as file:

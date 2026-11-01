@@ -20,6 +20,8 @@ python -m src.sdd.mapping_audition --mode live --association-check all --stream-
 
 使用实际 LSL 名称。按提示完成校准、正式验证和朗读，约 7–8 分钟加启动/等待时间。无需数字键或 V；Q 停止。中途切换、暂停、重置或持续断流会终止为 INCOMPLETE，已有数据仍保存。
 
+blink 和 jaw 在真人、手动及重放模式都只显示终端文字，不播语音；all 从 alpha 切到 blink/jaw 时会取消尚未播完的 alpha 提示。
+
 ## 3. 先无声检查，再从同一份 raw 重放
 
 将下面的 `--session` 换成上一步实际打印的目录，包括可能的 retry 后缀。
@@ -31,6 +33,12 @@ python -m src.sdd.mapping_audition --mode replay --association-check all --sessi
 ```
 
 重放会从原始样本重新滤波和校准，自动选择有效阶段并在录音末尾停止。不用猜 start/duration。它打印录制时和当前的代码/声音版本；无法使用的通道明确跳过。
+
+也可以用 `--start 21 --duration 7` 只听 raw 时间轴的 21–28 秒；截取前仍用完整 raw 重算校准。终端每秒显示 `PLAYHEAD raw=...s`，眨眼响度事件显示 `BLINK raw=...s`。时间零点是第一条原始样本，不是命令启动或重放启动时刻。记录保存的是 raw 和控制事件，重放是用合成器重新生成声音，没有混入原来的语音播报；它不是现场音频文件。`INCOMPLETE` 的有效片段也能重放。
+
+```powershell
+python -m src.sdd.mapping_audition --mode replay --association-check blink --session reports/sdd_v1/live_sessions/blink_live_retry01 --start 21 --duration 7 --check-output reports/sdd_v1/association_checks/replay_blink_excerpt
+```
 
 所有命令把 `all` 换成 `alpha`、`blink` 或 `jaw` 即可单独做一项。旧 alpha 录音只适合 alpha：
 

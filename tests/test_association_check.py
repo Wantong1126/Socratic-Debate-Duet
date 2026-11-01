@@ -3,6 +3,7 @@ import copy
 import json
 from pathlib import Path
 import tempfile
+import threading
 import unittest
 from dataclasses import dataclass
 from types import SimpleNamespace
@@ -11,11 +12,12 @@ from unittest.mock import MagicMock, patch
 import numpy as np
 
 from src.sdd.association_check import (Protocol, SoundTransport, availability,
-    load_processing, make_summary, montage_from_file, phase_plan, replay_segments, recompute_recording)
+    announce_prompt, clip_replay_segments, load_processing, make_summary, montage_from_file,
+    phase_plan, replay_segments, recompute_recording)
 from src.sdd.association_features import AssociationProcessor, BodyProcessor
 from src.sdd.audition_features import EnergyProcessor
 from src.sdd.blink_protocol import blink_packet, validate_blink_packet
-from src.sdd.mapping_audition import fresh_alpha_check_output
+from src.sdd.mapping_audition import CheckVoice, fresh_alpha_check_output
 from src.sdd.music_mapping import MusicMapping, load_config
 from src.sdd.session_recorder import SessionRecorder
 
@@ -25,6 +27,60 @@ ROOT = Path(__file__).resolve().parents[1]
 class AssociationTests(unittest.TestCase):
     def setUp(self):
         self.config = load_processing(ROOT/'config/association_check.json')
+
+    def test_body_prompts_are_text_only_and_cancel_previous_speech(self):
+        voice = MagicMock()
+        with patch('builtins.print') as output:
+            for name in ('blink', 'jaw'):
+                marker = announce_prompt(name, 'prompt', voice)
+                self.assertEqual(marker['voice_started'], 'disabled')
+                self.assertIsNone(marker['voice_queued_at_monotonic'])
+                self.assertIsNone(marker['voice_text'])
+            self.assertEqual(output.call_count, 2)
+        voice.say.assert_not_called()
+        self.assertEqual(voice.cancel.call_count, 2)
+        with patch('builtins.print'):
+            marker = announce_prompt('alpha', 'prompt', voice)
+        voice.say.assert_called_once()
+        self.assertEqual(marker['voice_started'], 'unknown')
+
+    def test_voice_cancel_stops_active_and_discards_queued_instructions(self):
+        active, terminated = threading.Event(), threading.Event()
+        process = MagicMock()
+        process.poll.return_value = None
+        process.returncode = 1
+        def communicate(**kwargs):
+            active.set()
+            if not terminated.wait(2):
+                raise AssertionError('active speech was not cancelled')
+            return None, b''
+        process.communicate.side_effect = communicate
+        process.terminate.side_effect = terminated.set
+        with patch('src.sdd.mapping_audition.subprocess.Popen', return_value=process) as launch:
+            voice = CheckVoice()
+            try:
+                voice.say('active alpha prompt')
+                self.assertTrue(active.wait(2))
+                voice.say('stale queued prompt')
+                voice.cancel()
+            finally:
+                terminated.set()
+                voice.close()
+            launch.assert_called_once()
+            process.terminate.assert_called_once()
+            self.assertFalse(voice.worker.is_alive())
+
+    def test_replay_range_uses_original_raw_time_and_keeps_recording_boundaries(self):
+        segments = [dict(check='blink', phase='first', start=20., end=24.),
+                    dict(check='blink', phase='second', start=24., end=29.)]
+        selected = clip_replay_segments(segments, 22., 4.)
+        self.assertEqual([(s['start'], s['end']) for s in selected], [(22., 24.), (24., 26.)])
+        self.assertEqual(segments[0]['start'], 20.)
+        self.assertEqual(clip_replay_segments(segments, 30., 2.), [])
+        self.assertEqual(clip_replay_segments(segments, 28., 20.)[0]['end'], 29.)
+        for start, duration in ((-1., None), (float('nan'), None), (0., 0.), (0., float('inf'))):
+            with self.assertRaises(ValueError):
+                clip_replay_segments(segments, start, duration)
 
 
     def jaw(self, chunk):
@@ -123,6 +179,39 @@ class AssociationTests(unittest.TestCase):
         self.assertEqual(len(p.events), 1)
         self.assertEqual(p.events[0]['reason'], 'duration_too_long')
 
+    def test_body_calibration_ignores_constant_electrode_offset(self):
+        for name in ('blink', 'jaw'):
+            with self.subTest(name=name):
+                reference = BodyProcessor(name, self.config['association'][name], 250, 180000)
+                shifted = BodyProcessor(name, self.config['association'][name], 250, 180000)
+                for i in range(250*18):
+                    at = i/250
+                    phase = ('calibration_baseline' if name == 'blink' else
+                             'calibration_relax' if at < 12 else 'calibration_bite')
+                    frequency = 2 if name == 'blink' else 61
+                    amplitude = 2 if at < 12 or name == 'blink' else 15
+                    value = amplitude*np.sin(2*np.pi*frequency*at)
+                    reference.add_sample(value, at, phase)
+                    shifted.add_sample(value-172500, at, phase)
+                reference.freeze()
+                shifted.freeze()
+                self.assertIsNotNone(reference.bounds)
+                np.testing.assert_allclose(shifted.bounds, reference.bounds, atol=1e-7)
+                np.testing.assert_allclose([r['filtered_uv'] for r in shifted.rows],
+                                           [r['filtered_uv'] for r in reference.rows], atol=1e-7)
+                self.assertEqual(shifted.events, reference.events)
+                # Saturation uses original raw, and recovery starts a new origin.
+                shifted.add_sample(-190000, 18., phase)
+                self.assertIsNone(shifted.filter_origin)
+                shifted.add_sample(-160000, 18.004, phase)
+                self.assertEqual(shifted.filter_origin, -160000)
+                self.assertEqual(shifted.filtered[-1], 0.)
+                for i in range(2, shifted.step):
+                    shifted.add_sample(-160000, 18.+i/250, phase)
+                self.assertEqual(shifted.rows[-1]['reason'], 'saturation')
+                shifted.reset()
+                self.assertIsNone(shifted.filter_origin)
+
     def test_bad_or_disconnected_body_channels_never_control_sound(self):
         p = AssociationProcessor(self.config, 250)
         for name in ('blink', 'jaw'):
@@ -147,6 +236,34 @@ class AssociationTests(unittest.TestCase):
         self.assertFalse(p.latest('jaw')['valid'])
         p.add(np.full((100, 8), np.nan), 10+np.arange(1, 101)/250)
         self.assertFalse(p.latest('jaw')['valid'])
+
+    def test_short_formal_gap_recovers_without_losing_jaw_calibration(self):
+        p = self.jaw(100)
+        bounds = p.bounds('jaw')
+        p.set_phase('jaw', 'validation_relax_2', 6.12)
+        t = 6.12+np.arange(250)/250
+        x = np.zeros((len(t), 8))
+        x[:, 7] = np.sin(2*np.pi*61*t)
+        p.add(x, t)
+        self.assertEqual(len(p.gaps), 1)
+        self.assertAlmostEqual(p.gaps[0]['duration_seconds'], .124, places=3)
+        self.assertEqual(p.resets, [])
+        self.assertEqual(p.bounds('jaw'), bounds)
+        self.assertTrue(any(r['reason'] == 'timestamp_gap_recovery' for r in p.rows))
+        self.assertTrue(p.latest('jaw')['valid'])
+
+    def test_short_blink_gap_cancels_pending_event_and_rearms_after_recovery(self):
+        p = self.blink(173)
+        bounds = p.bounds('blink')
+        prior = len(p.events)
+        t = 5.12+np.arange(250)/250
+        x = np.zeros((len(t), 8))
+        x[:, 6] = 2*np.sin(2*np.pi*2*t)+120*np.exp(-((t-5.2)/.045)**2)
+        p.add(x, t)
+        self.assertEqual(len(p.gaps), 1)
+        self.assertEqual(p.bounds('blink'), bounds)
+        self.assertEqual(len(p.events), prior)
+        self.assertTrue(p.latest('blink')['valid'])
 
     def test_sound_events_require_valid_unique_fresh_candidates(self):
         with patch('src.sdd.mapping_audition.start_receiver', return_value=(MagicMock(), MagicMock(), 57120, 57130)), \
@@ -222,9 +339,10 @@ class AssociationTests(unittest.TestCase):
                 calibration_repeats=1, minimum_valid_calibration_seconds=.25,
                 validation_repeats=1, read_seconds=.5)
             clock = SimpleNamespace(t=200., bite=False, sent=0)
-            class Voice:
-                def say(self, text): clock.bite = '轻咬合' in text
-                def close(self): pass
+            original_enter = Protocol.enter
+            def enter(protocol, now, sample_t):
+                original_enter(protocol, now, sample_t)
+                clock.bite = 'bite' in protocol.phase
             class Inlet:
                 index = 0
                 closed = False
@@ -265,7 +383,8 @@ class AssociationTests(unittest.TestCase):
                 with patch('src.sdd.association_check.load_processing', return_value=c), \
                      patch('src.sdd.association_check.montage_from_file', return_value={'synthetic_test':True}), \
                      patch('src.sdd.mapping_audition.connect_live', return_value=(inlet, Metadata(), 250., 0.)), \
-                     patch('src.sdd.mapping_audition.CheckVoice', Voice), \
+                     patch('src.sdd.mapping_audition.CheckVoice') as voice, \
+                     patch.object(Protocol, 'enter', enter), \
                      patch('src.sdd.mapping_audition.keypress', return_value=None), \
                      patch('src.sdd.association_check.SoundTransport', Sound), \
                      patch('src.sdd.association_check.time.monotonic', side_effect=lambda: clock.t), \
@@ -273,9 +392,10 @@ class AssociationTests(unittest.TestCase):
                      patch.dict('sys.modules', {'pylsl':SimpleNamespace(local_clock=lambda:100+max(0, inlet.index-1)/250+.01)}), \
                      patch('builtins.print'):
                     run_association(args, load_config())
+                voice.assert_not_called()
                 summary = json.loads((out/'association_check_summary.json').read_text(encoding='utf-8'))
                 self.assertEqual(summary['checks']['jaw']['status'], 'INCOMPLETE' if lose_stream else 'COMPLETE')
-                self.assertTrue(inlet.closed)
+                self.assertFalse(inlet.closed)  # no explicit close_stream() error log
                 if not lose_stream:
                     _, replay, _, status = recompute_recording(out, ['jaw'], self.config)
                     self.assertEqual(status['jaw']['status'], 'COMPLETE')

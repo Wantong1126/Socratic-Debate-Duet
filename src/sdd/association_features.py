@@ -41,6 +41,7 @@ class BodyProcessor:
             highpass_hz=c['highpass_hz'], lowpass_hz=c['lowpass_hz'],
             highpass_order=c['filter_order'], lowpass_order=c['filter_order'],
             notch_hz=c['notch_hz'], notch_q=c['notch_q']), channels=1)
+        self.filter_origin = None
         seconds = c.get('window_seconds', c.get('quality_window_seconds', .25))
         self.size = max(2, round(seconds*self.rate))
         self.raw, self.filtered = deque(maxlen=self.size), deque(maxlen=self.size)
@@ -56,6 +57,13 @@ class BodyProcessor:
         self.armed = True
         self.last_event_end = -math.inf
         self.last_time = None
+        self.suppress_until = -math.inf
+
+    def short_gap(self, at):
+        """Invalidate a short missing interval without discarding frozen calibration."""
+        self.cancel_event(at, 'timestamp_gap')
+        self.armed = False
+        self.suppress_until = max(self.suppress_until, at + max(.25, self.size/self.rate))
 
     def cancel_event(self, at, reason):
         if self.pending is not None:
@@ -115,7 +123,14 @@ class BodyProcessor:
                 highpass_hz=c['highpass_hz'], lowpass_hz=c['lowpass_hz'],
                 highpass_order=c['filter_order'], lowpass_order=c['filter_order'],
                 notch_hz=c['notch_hz'], notch_q=c['notch_q']), channels=1)
-        y = float(self.filter.process([[value if good else 0.]])[0, 0])
+            self.filter_origin = None
+        if good and self.filter_origin is None:
+            self.filter_origin = float(value)
+        # A fixed causal origin prevents the electrode DC offset from becoming
+        # a large artificial step in a zero-state high-pass filter. Keep it
+        # across chunks/phases; raw quality checks still use original samples.
+        centered = float(value)-self.filter_origin if good else 0.
+        y = float(self.filter.process([[centered]])[0, 0])
         self.raw.append(float(value))
         self.filtered.append(y)
         self.count += 1
@@ -126,6 +141,9 @@ class BodyProcessor:
         if self.samples_since_bad < round(c['settle_seconds']*self.rate):
             reason = reason or 'filter_settling'
         quality_ok = not reason
+        if at < self.suppress_until:
+            reason = reason or 'timestamp_gap_recovery'
+            quality_ok = False
         if quality_ok and phase == 'calibration_baseline' and self.name == 'blink' and self.bounds is None:
             self.baseline.append(y)
         rms = float(np.sqrt(np.mean(np.square(self.filtered))))
@@ -185,6 +203,7 @@ class AssociationProcessor:
         self.check, self.phase = None, None
         self.last_time = None
         self.resets = []
+        self.gaps = []
         self.rows = []
         self.events = []
         self.cursors = {'alpha': 0, 'blink': 0, 'jaw': 0}
@@ -222,7 +241,17 @@ class AssociationProcessor:
             if self.last_time is not None:
                 dt = at-self.last_time
                 if dt > c['gap_seconds'] or dt < -.1:
-                    self.reset(at, 'timestamp_gap' if dt > 0 else 'timestamp_backtrack')
+                    branch = self.body.get(self.check)
+                    recoverable = (dt > 0 and dt <= c.get('recoverable_gap_seconds', .2)
+                                   and branch is not None and branch.bounds is not None
+                                   and self.phase.startswith(('validation', 'transfer')))
+                    if recoverable:
+                        self.gaps.append(dict(t=at, previous_t=self.last_time,
+                                              duration_seconds=dt, check=self.check, phase=self.phase,
+                                              reason='short_timestamp_gap'))
+                        branch.short_gap(at)
+                    else:
+                        self.reset(at, 'timestamp_gap' if dt > 0 else 'timestamp_backtrack')
                 elif dt > c['missing_sample_tolerance']/self.rate:
                     self.reset(at, 'missing_samples')
             self.last_time = at
