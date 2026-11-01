@@ -1,0 +1,24 @@
+{
+  "recorded": {
+    "entry": "src.sdd.mapping_audition",
+    "input": "posterior_alpha"
+  },
+  "current": {
+    "commit": "f0f35333cd4212be23ff3791e57e28b4f6676141",
+    "files_sha256": {
+      "src/sdd/association_check.py": "64ac8deea686488b475225ea122e3b9bda2eeda796d092304575dce6e737af99",
+      "src/sdd/association_features.py": "6a206bd21d0bf9ab12e0fdc72a359bd604cd39bc01a0234d3e2a74e36e8c7436",
+      "src/sdd/audition_features.py": "1a1b721509d832ed5a1ffd111656fad7990a300dbec0d97ca53593c33ed242b0",
+      "src/sdd/music_mapping.py": "c487c209e21788c151b9541ce17a8a459e1c83e2162603c6e1fa756c4a38ee7f",
+      "src/eeg_preprocessing.py": "9fa28a1dc9b26d91a12a375b693d4582e7878769e0be45cf94305a45d68ba884",
+      "src/eeg_control_demo.py": "4cdf4083e619e3962d0d4fc5662ab0966c837dc635df3a7c03c17f6535fef66c",
+      "src/eeg_control_features.py": "a161890fe4099220d240dc6c13dd8759d53a65516367a9cc1d886151f52de951",
+      "src/sdd/blink_protocol.py": "2ec0a74844ac407f1488de68f5cf72f8464b09ef5eb394abb25440d384b7ea55",
+      "src/sdd/replay_source.py": "8ca569bad4a266c56bf868c43c45ec85cc0e4456c629c3f02201e956efa4de89",
+      "src/sdd/session_recorder.py": "a544d6e27a77605d69b49969afeea9226099728f882caa0a95c94cb98e126624",
+      "sound/music_audition_control.scd": "defed47af1e11be716339fae5454d179e5cf042721d8466fa4e463256e0d073a",
+      "sound/eeg_harmonic_field_v2_core.scd": "c43b0ce4b4f7ffb8240a87dc79cb82bdd6982cabce7fbc71c4163273a88b6f05"
+    },
+    "sound_config_sha256": "92c29b6692ab7f2a83cc7f875e1e756e100ccdb32eaee0513db0eadf57dfd8d4"
+  }
+}

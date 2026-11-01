@@ -1,0 +1,18 @@
+{
+  "recorded": {
+    "entry": "src.sdd.mapping_audition",
+    "input": "posterior_alpha"
+  },
+  "current": {
+    "commit": "f0f35333cd4212be23ff3791e57e28b4f6676141",
+    "files_sha256": {
+      "src/sdd/association_check.py": "da70969e8f393239592fdf3d1d917531d0c90ab187e972534fdbc52857251596",
+      "src/sdd/association_features.py": "6a206bd21d0bf9ab12e0fdc72a359bd604cd39bc01a0234d3e2a74e36e8c7436",
+      "src/sdd/audition_features.py": "1a1b721509d832ed5a1ffd111656fad7990a300dbec0d97ca53593c33ed242b0",
+      "src/sdd/music_mapping.py": "c487c209e21788c151b9541ce17a8a459e1c83e2162603c6e1fa756c4a38ee7f",
+      "sound/music_audition_control.scd": "defed47af1e11be716339fae5454d179e5cf042721d8466fa4e463256e0d073a",
+      "sound/eeg_harmonic_field_v2_core.scd": "c43b0ce4b4f7ffb8240a87dc79cb82bdd6982cabce7fbc71c4163273a88b6f05"
+    },
+    "sound_config_sha256": "92c29b6692ab7f2a83cc7f875e1e756e100ccdb32eaee0513db0eadf57dfd8d4"
+  }
+}

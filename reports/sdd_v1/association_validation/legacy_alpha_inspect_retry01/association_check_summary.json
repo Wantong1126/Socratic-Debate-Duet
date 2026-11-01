@@ -1,0 +1,258 @@
+{
+  "mode": "inspect",
+  "evidence": "raw causal recomputation/acquisition; sent parameters do not establish listening or association success",
+  "blink_accuracy": "unknown: no ground-truth action annotations",
+  "checks": {
+    "alpha": {
+      "status": "COMPLETE",
+      "reason": "legacy alpha protocol status; no body evidence",
+      "channels": [
+        "CH5",
+        "CH6"
+      ],
+      "calibration_range": [
+        8.021175889147317,
+        30.30313513987082
+      ],
+      "calibration_history": [
+        {
+          "sample_t": 51.60565360000692,
+          "phase": "calibration_baseline",
+          "range": [
+            8.021175889147317,
+            30.30313513987082
+          ]
+        }
+      ],
+      "current_processor_range": [
+        8.021175889147317,
+        30.30313513987082
+      ],
+      "amount_percentiles": [
+        0.08405813290416303,
+        0.4205654742685645,
+        0.9902559051061532,
+        0.9999999999999999,
+        0.9999999999999999
+      ],
+      "valid_windows": 485,
+      "total_windows": 564,
+      "invalid_reasons": {
+        "warmup_calibration_or_degenerate_posterior_alpha_range": 79
+      },
+      "phases": [
+        {
+          "phase": "validation_eyes_open_round1",
+          "start_sample_t": 51.646361000006436,
+          "end_sample_t": 71.69357940000555,
+          "finished": true,
+          "observed_span_seconds": 20.04721839999911,
+          "planned_seconds": null,
+          "missing_planned_raw_seconds": null,
+          "missing_planned_valid_seconds": null,
+          "raw_coverage_seconds": 17.706133698532668,
+          "missing_raw_seconds": 2.3410847014664427,
+          "valid_coverage_seconds": 19.396378299978096,
+          "missing_valid_seconds": 0.6508401000210142,
+          "windows_total": 80,
+          "windows_valid": 80
+        },
+        {
+          "phase": "validation_eyes_closed_round1",
+          "start_sample_t": 71.69357940000555,
+          "end_sample_t": 91.6930417000076,
+          "finished": true,
+          "observed_span_seconds": 19.99946230000205,
+          "planned_seconds": null,
+          "missing_planned_raw_seconds": null,
+          "missing_planned_valid_seconds": null,
+          "raw_coverage_seconds": 17.78143159852972,
+          "missing_raw_seconds": 2.2180307014723297,
+          "valid_coverage_seconds": 19.472405999993498,
+          "missing_valid_seconds": 0.5270563000085531,
+          "windows_total": 81,
+          "windows_valid": 81
+        },
+        {
+          "phase": "validation_eyes_open_round2",
+          "start_sample_t": 91.6930417000076,
+          "end_sample_t": 111.65519020000647,
+          "finished": true,
+          "observed_span_seconds": 19.962148499998875,
+          "planned_seconds": null,
+          "missing_planned_raw_seconds": null,
+          "missing_planned_valid_seconds": null,
+          "raw_coverage_seconds": 17.665071398564706,
+          "missing_raw_seconds": 2.2970771014341693,
+          "valid_coverage_seconds": 19.59098329997869,
+          "missing_valid_seconds": 0.3711652000201866,
+          "windows_total": 81,
+          "windows_valid": 81
+        },
+        {
+          "phase": "validation_eyes_closed_round2",
+          "start_sample_t": 111.65519020000647,
+          "end_sample_t": 131.6747087000076,
+          "finished": true,
+          "observed_span_seconds": 20.01951850000114,
+          "planned_seconds": null,
+          "missing_planned_raw_seconds": null,
+          "missing_planned_valid_seconds": null,
+          "raw_coverage_seconds": 17.6946533985719,
+          "missing_raw_seconds": 2.324865101429239,
+          "valid_coverage_seconds": 19.506244000007428,
+          "missing_valid_seconds": 0.5132744999937131,
+          "windows_total": 80,
+          "windows_valid": 80
+        },
+        {
+          "phase": "validation_eyes_open_round3",
+          "start_sample_t": 131.6747087000076,
+          "end_sample_t": 151.69165960000464,
+          "finished": true,
+          "observed_span_seconds": 20.016950899997028,
+          "planned_seconds": null,
+          "missing_planned_raw_seconds": null,
+          "missing_planned_valid_seconds": null,
+          "raw_coverage_seconds": 17.670907598441403,
+          "missing_raw_seconds": 2.346043301555625,
+          "valid_coverage_seconds": 19.46738029998596,
+          "missing_valid_seconds": 0.5495706000110658,
+          "windows_total": 81,
+          "windows_valid": 81
+        },
+        {
+          "phase": "validation_eyes_closed_round3",
+          "start_sample_t": 151.69165960000464,
+          "end_sample_t": 171.68876500000624,
+          "finished": false,
+          "observed_span_seconds": 19.9971054000016,
+          "planned_seconds": null,
+          "missing_planned_raw_seconds": null,
+          "missing_planned_valid_seconds": null,
+          "raw_coverage_seconds": 17.65672519853294,
+          "missing_raw_seconds": 2.340380201468662,
+          "valid_coverage_seconds": 19.503456800019194,
+          "missing_valid_seconds": 0.4936485999824072,
+          "windows_total": 81,
+          "windows_valid": 81
+        }
+      ],
+      "music_parameter_ranges": {
+        "auditionLevelDb": [
+          0,
+          0
+        ],
+        "invitationDiagnosticDepth": [
+          0,
+          0
+        ],
+        "invitationHarmonyDepth": [
+          0,
+          0
+        ],
+        "musicColour": [
+          0,
+          0
+        ],
+        "musicEchoMix": [
+          0,
+          0
+        ],
+        "musicGroup1": [
+          0.4200000000071563,
+          0.8091376749186708
+        ],
+        "musicGroup2": [
+          0.317611569340302,
+          0.6499999999938872
+        ],
+        "musicGroup3": [
+          0.1608623250813292,
+          0.5499999999928438
+        ],
+        "musicGroup4": [
+          0.05569874977601204,
+          0.22999999999679455
+        ],
+        "musicPulse": [
+          1,
+          1
+        ],
+        "musicReverbMix": [
+          0.18,
+          0.18
+        ],
+        "musicReverbTime": [
+          3,
+          3
+        ],
+        "musicRhythmPattern": [
+          0,
+          0
+        ],
+        "musicTempo": [
+          90.0,
+          90.0
+        ]
+      },
+      "control_top_fraction": null,
+      "control_top_threshold": 0.98,
+      "blink_prompt_count": null,
+      "candidate_count": null,
+      "valid_candidate_count": null,
+      "candidate_events": [],
+      "sent_event_parameters": []
+    },
+    "blink": {
+      "status": "UNAVAILABLE",
+      "reason": "CH7 flatline",
+      "channels": [
+        "CH7"
+      ],
+      "calibration_range": null,
+      "calibration_history": [],
+      "current_processor_range": null,
+      "amount_percentiles": null,
+      "valid_windows": 0,
+      "total_windows": 0,
+      "invalid_reasons": {},
+      "phases": [],
+      "music_parameter_ranges": {},
+      "control_top_fraction": null,
+      "control_top_threshold": 0.98,
+      "blink_prompt_count": 0,
+      "candidate_count": 0,
+      "valid_candidate_count": 0,
+      "candidate_events": [],
+      "sent_event_parameters": []
+    },
+    "jaw": {
+      "status": "UNAVAILABLE",
+      "reason": "CH8 flatline",
+      "channels": [
+        "CH8"
+      ],
+      "calibration_range": null,
+      "calibration_history": [],
+      "current_processor_range": null,
+      "amount_percentiles": null,
+      "valid_windows": 0,
+      "total_windows": 0,
+      "invalid_reasons": {},
+      "phases": [],
+      "music_parameter_ranges": {},
+      "control_top_fraction": null,
+      "control_top_threshold": 0.98,
+      "blink_prompt_count": null,
+      "candidate_count": null,
+      "valid_candidate_count": null,
+      "candidate_events": [],
+      "sent_event_parameters": []
+    }
+  },
+  "source_recording": "D:\\sdd-sonification\\reports\\sdd_v1\\live_sessions\\alpha_open_closed_20261011_04_retry01",
+  "playback_stopped_early": false,
+  "audio_started": false,
+  "music_ranges_source": "original recorded sent controls"
+}

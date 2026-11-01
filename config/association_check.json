@@ -1,0 +1,38 @@
+{
+  "version": "association-v1-initial-20261012",
+  "order": ["alpha", "blink", "jaw"],
+  "manual_seconds": 24.0,
+  "preflight_seconds": 3.0,
+  "outage_seconds": 1.0,
+  "calibration_timeout_seconds": 180.0,
+  "gap_seconds": 0.1,
+  "missing_sample_tolerance": 25.0,
+  "timestamp_policy": "preserve original sample order and LSL stamps; allow known GUI packet interpolation jitter below 100ms; larger gaps invalidate/reset; sample-clock coverage never uses JSONL write time",
+  "top_threshold": 0.98,
+  "alpha": {"condition_seconds": 20.0, "repeats": 3},
+  "blink": {
+    "highpass_hz": 0.5, "lowpass_hz": 10.0, "filter_order": 4,
+    "notch_hz": null, "notch_q": 30.0,
+    "settle_seconds": 5.0, "baseline_seconds": 10.0,
+    "quality_window_seconds": 0.25, "update_hz": 20.0,
+    "enter_mad": 8.0, "exit_mad": 3.0, "minimum_threshold_uv": 12.0,
+    "minimum_baseline_scale_uv": 0.01,
+    "min_duration_seconds": 0.04, "max_duration_seconds": 0.6,
+    "refractory_seconds": 0.7,
+    "single_seconds": 4.0, "interval_seconds": 5.0, "repeats": 4,
+    "control_seconds": 20.0,
+    "envelope": {"dip_db": -2.0, "rebound_db": 0.5, "dip_seconds": 0.08,
+      "rise_seconds": 0.14, "return_seconds": 0.18}
+  },
+  "jaw": {
+    "highpass_hz": 20.0, "lowpass_hz": 90.0, "filter_order": 4,
+    "notch_hz": 50.0, "notch_q": 30.0,
+    "settle_seconds": 3.0, "window_seconds": 0.25, "update_hz": 20.0,
+    "smoothing_seconds": 0.25,
+    "relax_seconds": 10.0, "bite_seconds": 2.0, "rest_seconds": 4.0,
+    "calibration_repeats": 3, "minimum_valid_calibration_seconds": 2.0,
+    "low_percentile": 50.0, "high_percentile": 90.0,
+    "minimum_active_ratio": 2.0, "minimum_range_uv": 1.0,
+    "validation_repeats": 3, "read_seconds": 20.0
+  }
+}

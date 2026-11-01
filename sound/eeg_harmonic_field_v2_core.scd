@@ -130,7 +130,7 @@
         var controlLag, energyLag, groupControls, stereoWidth, invitationAmount;
         var invitationDiagnosticDepth, invitationDiagnosticGain;
         var musicEnabled, musicGroups, musicEcho, musicPattern, musicPulse, rhythmBlend, invitationShift;
-        var colourBuffers, colourPosition, colourWeights;
+        var colourBuffers, colourPosition, colourWeights, blinkEnvelope, blinkEnable;
         var wavetableBuffers, groupNorm, makeBank;
         var sourceA, sourceB, bankPosition;
         var source, delayed, delayMix;
@@ -290,6 +290,17 @@
         ).dbamp;
         source = source * energyAmp;
         source = source * Lag.kr(NamedControl.kr(\auditionLevelDb, 0).clip(-18, 0), 0.1).dbamp;
+        // One finite envelope inside the original node. Default/idle gain is 1.
+        // Trigger bypasses music EMA; cancel/stop disables the pending excursion.
+        blinkEnable = NamedControl.kr(\blinkEnable, 0).clip(0, 1);
+        blinkEnvelope = EnvGen.kr(Env(
+            [0, NamedControl.kr(\blinkDipDb, -2).clip(-6, 0),
+                NamedControl.kr(\blinkReboundDb, 0.5).clip(0, 1.5), 0],
+            [NamedControl.kr(\blinkDipSeconds, 0.08).clip(0.02, 0.3),
+                NamedControl.kr(\blinkRiseSeconds, 0.14).clip(0.02, 0.5),
+                NamedControl.kr(\blinkReturnSeconds, 0.18).clip(0.02, 0.6)],
+            \sine), NamedControl.tr(\blinkTrigger, 0));
+        source = source * (blinkEnvelope * blinkEnable).dbamp;
         // Two finite feed-forward repeats. No feedback path can self-excite.
         musicEcho = Lag.kr(NamedControl.kr(\musicEchoMix, 0).clip(0, 0.35), 0.2);
         source = (source + (DelayC.ar(source, 0.7, 1/3) * musicEcho)

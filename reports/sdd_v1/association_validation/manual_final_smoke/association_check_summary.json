@@ -1,0 +1,324 @@
+{
+  "mode": "manual",
+  "evidence": "manual sound demonstration; no human raw",
+  "blink_accuracy": "unknown: no ground-truth action annotations",
+  "checks": {
+    "alpha": {
+      "status": "COMPLETE",
+      "reason": "protocol_finished; listening_and_association_not_assessed",
+      "channels": [
+        "CH5",
+        "CH6"
+      ],
+      "calibration_range": null,
+      "calibration_history": [],
+      "current_processor_range": null,
+      "amount_percentiles": null,
+      "valid_windows": 0,
+      "total_windows": 0,
+      "invalid_reasons": {},
+      "phases": [
+        {
+          "phase": "manual_demonstration",
+          "start_sample_t": 0.0,
+          "end_sample_t": 2.0031199000004563,
+          "finished": true,
+          "observed_span_seconds": 2.0031199000004563,
+          "planned_seconds": 2.0,
+          "missing_planned_raw_seconds": 2.0,
+          "missing_planned_valid_seconds": 2.0,
+          "raw_coverage_seconds": 0.0,
+          "missing_raw_seconds": 2.0031199000004563,
+          "valid_coverage_seconds": 0.0,
+          "missing_valid_seconds": 2.0031199000004563,
+          "windows_total": 0,
+          "windows_valid": 0
+        }
+      ],
+      "music_parameter_ranges": {
+        "auditionLevelDb": [
+          0,
+          0
+        ],
+        "invitationDiagnosticDepth": [
+          0,
+          0
+        ],
+        "invitationHarmonyDepth": [
+          0,
+          0
+        ],
+        "musicColour": [
+          0,
+          0
+        ],
+        "musicEchoMix": [
+          0,
+          0
+        ],
+        "musicGroup1": [
+          0.8349558531050225,
+          0.95
+        ],
+        "musicGroup2": [
+          0.05,
+          0.19159279617843372
+        ],
+        "musicGroup3": [
+          0.006,
+          0.1465308502070955
+        ],
+        "musicGroup4": [
+          0.001,
+          0.06807958718953298
+        ],
+        "musicPulse": [
+          1,
+          1
+        ],
+        "musicReverbMix": [
+          0.18,
+          0.18
+        ],
+        "musicReverbTime": [
+          3,
+          3
+        ],
+        "musicRhythmPattern": [
+          0,
+          0
+        ],
+        "musicTempo": [
+          90.0,
+          90.0
+        ]
+      },
+      "control_top_fraction": 0.0,
+      "control_top_threshold": 0.98,
+      "blink_prompt_count": null,
+      "candidate_count": null,
+      "valid_candidate_count": null,
+      "candidate_events": [],
+      "sent_event_parameters": []
+    },
+    "blink": {
+      "status": "COMPLETE",
+      "reason": "protocol_finished; listening_and_association_not_assessed",
+      "channels": [
+        "CH7"
+      ],
+      "calibration_range": null,
+      "calibration_history": [],
+      "current_processor_range": null,
+      "amount_percentiles": null,
+      "valid_windows": 0,
+      "total_windows": 0,
+      "invalid_reasons": {},
+      "phases": [
+        {
+          "phase": "manual_demonstration",
+          "start_sample_t": 2.0031199000004563,
+          "end_sample_t": 4.003847600004519,
+          "finished": true,
+          "observed_span_seconds": 2.000727700004063,
+          "planned_seconds": 2.0,
+          "missing_planned_raw_seconds": 2.0,
+          "missing_planned_valid_seconds": 2.0,
+          "raw_coverage_seconds": 0.0,
+          "missing_raw_seconds": 2.000727700004063,
+          "valid_coverage_seconds": 0.0,
+          "missing_valid_seconds": 2.000727700004063,
+          "windows_total": 0,
+          "windows_valid": 0
+        }
+      ],
+      "music_parameter_ranges": {
+        "auditionLevelDb": [
+          0,
+          0
+        ],
+        "invitationDiagnosticDepth": [
+          0,
+          0
+        ],
+        "invitationHarmonyDepth": [
+          0,
+          0
+        ],
+        "musicColour": [
+          0.0,
+          0.0
+        ],
+        "musicEchoMix": [
+          0,
+          0
+        ],
+        "musicGroup1": [
+          1.0,
+          1.0
+        ],
+        "musicGroup2": [
+          0.72,
+          0.72
+        ],
+        "musicGroup3": [
+          0.3,
+          0.3
+        ],
+        "musicGroup4": [
+          0.1,
+          0.1
+        ],
+        "musicPulse": [
+          1,
+          1
+        ],
+        "musicReverbMix": [
+          0.18,
+          0.18
+        ],
+        "musicReverbTime": [
+          3,
+          3
+        ],
+        "musicRhythmPattern": [
+          0,
+          0
+        ],
+        "musicTempo": [
+          90.0,
+          90.0
+        ]
+      },
+      "control_top_fraction": 0.0,
+      "control_top_threshold": 0.98,
+      "blink_prompt_count": 0,
+      "candidate_count": 0,
+      "valid_candidate_count": 0,
+      "candidate_events": [],
+      "sent_event_parameters": [
+        {
+          "check": "blink",
+          "sample_t": 4.003847600004519,
+          "event": {
+            "event_id": "manual-0",
+            "t": 4.003847600004519,
+            "valid": true,
+            "reason": "manual sound demonstration; not a blink detection"
+          },
+          "packet": [
+            0,
+            "association-49286d42e9ef",
+            "manual-0",
+            0,
+            0.0,
+            -2.0,
+            0.5,
+            0.08,
+            0.14,
+            0.18
+          ],
+          "sent_at_monotonic": 47043.4967686,
+          "manual": true
+        }
+      ]
+    },
+    "jaw": {
+      "status": "COMPLETE",
+      "reason": "protocol_finished; listening_and_association_not_assessed",
+      "channels": [
+        "CH8"
+      ],
+      "calibration_range": null,
+      "calibration_history": [],
+      "current_processor_range": null,
+      "amount_percentiles": null,
+      "valid_windows": 0,
+      "total_windows": 0,
+      "invalid_reasons": {},
+      "phases": [
+        {
+          "phase": "manual_demonstration",
+          "start_sample_t": 4.003847600004519,
+          "end_sample_t": 6.014554000001226,
+          "finished": true,
+          "observed_span_seconds": 2.0107063999967068,
+          "planned_seconds": 2.0,
+          "missing_planned_raw_seconds": 2.0,
+          "missing_planned_valid_seconds": 2.0,
+          "raw_coverage_seconds": 0.0,
+          "missing_raw_seconds": 2.0107063999967068,
+          "valid_coverage_seconds": 0.0,
+          "missing_valid_seconds": 2.0107063999967068,
+          "windows_total": 0,
+          "windows_valid": 0
+        }
+      ],
+      "music_parameter_ranges": {
+        "auditionLevelDb": [
+          0,
+          0
+        ],
+        "invitationDiagnosticDepth": [
+          0,
+          0
+        ],
+        "invitationHarmonyDepth": [
+          0,
+          0
+        ],
+        "musicColour": [
+          0.0,
+          1.1104846251382106
+        ],
+        "musicEchoMix": [
+          0,
+          0
+        ],
+        "musicGroup1": [
+          1.0,
+          1.0
+        ],
+        "musicGroup2": [
+          0.72,
+          0.72
+        ],
+        "musicGroup3": [
+          0.3,
+          0.3
+        ],
+        "musicGroup4": [
+          0.1,
+          0.1
+        ],
+        "musicPulse": [
+          1,
+          1
+        ],
+        "musicReverbMix": [
+          0.18,
+          0.18
+        ],
+        "musicReverbTime": [
+          3,
+          3
+        ],
+        "musicRhythmPattern": [
+          0,
+          0
+        ],
+        "musicTempo": [
+          90.0,
+          90.0
+        ]
+      },
+      "control_top_fraction": 0.0,
+      "control_top_threshold": 0.98,
+      "blink_prompt_count": null,
+      "candidate_count": null,
+      "valid_candidate_count": null,
+      "candidate_events": [],
+      "sent_event_parameters": []
+    }
+  }
+}

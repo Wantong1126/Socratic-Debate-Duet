@@ -1,0 +1,291 @@
+{
+  "schema_version": 1,
+  "session_id": "association-49286d42e9ef",
+  "config": {
+    "source": {
+      "participant_id": "A",
+      "channel_roles": [
+        "F3",
+        "F4",
+        "C3",
+        "C4",
+        "P3",
+        "P4",
+        "vertical_EOG",
+        "jaw_EMG"
+      ],
+      "reference": "SRB2 ear clips",
+      "bias": "BIAS",
+      "sample_unit": "uV",
+      "lsl_data_type": "TimeSeriesRaw",
+      "upstream_filtering": "GUI TimeSeriesRaw; no GUI filtered-output stage"
+    },
+    "analysis": {
+      "energy_channel": "F3",
+      "window_seconds": 2.0,
+      "update_rate_hz": 4.0,
+      "baseline_seconds": 20.0,
+      "highpass_hz": 4.0,
+      "lowpass_hz": 40.0,
+      "smoothing_seconds": 0.5,
+      "warmup_seconds": 30.0,
+      "posterior_alpha_low_hz": 8.0,
+      "posterior_alpha_high_hz": 13.0,
+      "alpha_calibration_low_percentile": 5.0,
+      "alpha_calibration_high_percentile": 95.0,
+      "flatline_peak_to_peak_min": 1e-09,
+      "arrival_rate_tolerance": 0.2,
+      "rail_limit_uv": 187500.0,
+      "saturation_fraction": 0.98
+    },
+    "session": {
+      "control_hz": 4.0,
+      "max_age_seconds": 0.5
+    },
+    "mapping": {
+      "fixed": [
+        0.5,
+        0.24,
+        0.1,
+        0.12,
+        0.04,
+        0.82,
+        0.58,
+        0.28,
+        0.08
+      ],
+      "frequencies_hz": [
+        98.0,
+        146.832384,
+        220.0
+      ],
+      "weights": [
+        0.48,
+        0.32,
+        0.2
+      ]
+    },
+    "transport": {
+      "host": "127.0.0.1",
+      "port": 57120
+    },
+    "association": {
+      "version": "association-v1-initial-20261012",
+      "order": [
+        "alpha",
+        "blink",
+        "jaw"
+      ],
+      "manual_seconds": 24.0,
+      "preflight_seconds": 3.0,
+      "outage_seconds": 1.0,
+      "calibration_timeout_seconds": 180.0,
+      "gap_seconds": 0.1,
+      "missing_sample_tolerance": 25.0,
+      "timestamp_policy": "preserve original sample order and LSL stamps; allow known GUI packet interpolation jitter below 100ms; larger gaps invalidate/reset; sample-clock coverage never uses JSONL write time",
+      "top_threshold": 0.98,
+      "alpha": {
+        "condition_seconds": 20.0,
+        "repeats": 3
+      },
+      "blink": {
+        "highpass_hz": 0.5,
+        "lowpass_hz": 10.0,
+        "filter_order": 4,
+        "notch_hz": null,
+        "notch_q": 30.0,
+        "settle_seconds": 5.0,
+        "baseline_seconds": 10.0,
+        "quality_window_seconds": 0.25,
+        "update_hz": 20.0,
+        "enter_mad": 8.0,
+        "exit_mad": 3.0,
+        "minimum_threshold_uv": 12.0,
+        "minimum_baseline_scale_uv": 0.01,
+        "min_duration_seconds": 0.04,
+        "max_duration_seconds": 0.6,
+        "refractory_seconds": 0.7,
+        "single_seconds": 4.0,
+        "interval_seconds": 5.0,
+        "repeats": 4,
+        "control_seconds": 20.0,
+        "envelope": {
+          "dip_db": -2.0,
+          "rebound_db": 0.5,
+          "dip_seconds": 0.08,
+          "rise_seconds": 0.14,
+          "return_seconds": 0.18
+        }
+      },
+      "jaw": {
+        "highpass_hz": 20.0,
+        "lowpass_hz": 90.0,
+        "filter_order": 4,
+        "notch_hz": 50.0,
+        "notch_q": 30.0,
+        "settle_seconds": 3.0,
+        "window_seconds": 0.25,
+        "update_hz": 20.0,
+        "smoothing_seconds": 0.25,
+        "relax_seconds": 10.0,
+        "bite_seconds": 2.0,
+        "rest_seconds": 4.0,
+        "calibration_repeats": 3,
+        "minimum_valid_calibration_seconds": 2.0,
+        "low_percentile": 50.0,
+        "high_percentile": 90.0,
+        "minimum_active_ratio": 2.0,
+        "minimum_range_uv": 1.0,
+        "validation_repeats": 3,
+        "read_seconds": 20.0
+      }
+    }
+  },
+  "code_version": {
+    "commit": "f0f35333cd4212be23ff3791e57e28b4f6676141",
+    "files_sha256": {
+      "src/sdd/association_check.py": "ad49cbb11ee6bd12ad71afd2539951a2aeba3e1d4de5d9c513cca5f97792b19b",
+      "src/sdd/association_features.py": "6a206bd21d0bf9ab12e0fdc72a359bd604cd39bc01a0234d3e2a74e36e8c7436",
+      "src/sdd/audition_features.py": "1a1b721509d832ed5a1ffd111656fad7990a300dbec0d97ca53593c33ed242b0",
+      "src/sdd/music_mapping.py": "c487c209e21788c151b9541ce17a8a459e1c83e2162603c6e1fa756c4a38ee7f",
+      "src/eeg_preprocessing.py": "9fa28a1dc9b26d91a12a375b693d4582e7878769e0be45cf94305a45d68ba884",
+      "src/eeg_control_demo.py": "4cdf4083e619e3962d0d4fc5662ab0966c837dc635df3a7c03c17f6535fef66c",
+      "src/eeg_control_features.py": "a161890fe4099220d240dc6c13dd8759d53a65516367a9cc1d886151f52de951",
+      "src/sdd/blink_protocol.py": "2ec0a74844ac407f1488de68f5cf72f8464b09ef5eb394abb25440d384b7ea55",
+      "src/sdd/replay_source.py": "8ca569bad4a266c56bf868c43c45ec85cc0e4456c629c3f02201e956efa4de89",
+      "src/sdd/session_recorder.py": "a544d6e27a77605d69b49969afeea9226099728f882caa0a95c94cb98e126624",
+      "sound/music_audition_control.scd": "defed47af1e11be716339fae5454d179e5cf042721d8466fa4e463256e0d073a",
+      "sound/eeg_harmonic_field_v2_core.scd": "c43b0ce4b4f7ffb8240a87dc79cb82bdd6982cabce7fbc71c4163273a88b6f05"
+    },
+    "sound_config_sha256": "92c29b6692ab7f2a83cc7f875e1e756e100ccdb32eaee0513db0eadf57dfd8d4"
+  },
+  "source": {
+    "mode": "manual",
+    "real_eeg": false,
+    "stream_name": null
+  },
+  "seed": null,
+  "monotonic_origin": 47035.8866225,
+  "wall_origin": 1791738859.1547415,
+  "clock": "seconds on shared monotonic timeline",
+  "simulated": false,
+  "actual_montage": null,
+  "stream_metadata": null,
+  "audition_session_config": {
+    "session": "reports/sdd_v1/live_sessions/obci_eeg1_20260919_194100",
+    "fragment_start_seconds": 60.0,
+    "fragment_seconds": 24.0,
+    "control_hz": 4.0,
+    "output_directory": "reports/sdd_v1/mapping_audition/brightness_contrast_20261011",
+    "smooth_seconds": 0.9,
+    "hysteresis": 0.06,
+    "minimum_hold_seconds": 1.5,
+    "tempo_bpm": 90.0,
+    "fixed_frame": [
+      0.68,
+      0.24,
+      0.1,
+      0.12,
+      0.04,
+      1.0,
+      0.72,
+      0.3,
+      0.1
+    ],
+    "groups_low": [
+      0.95,
+      0.05,
+      0.006,
+      0.001
+    ],
+    "groups_high": [
+      0.3,
+      0.85,
+      0.8,
+      0.38
+    ],
+    "level_db": [
+      -12.0,
+      0.0
+    ],
+    "base_midi": [
+      44,
+      51,
+      55,
+      60,
+      63
+    ],
+    "pitch_midi": [
+      63,
+      65,
+      67
+    ],
+    "harmony_names": [
+      "Abmaj7",
+      "Cmaj7(#11)/G",
+      "Dbmaj9",
+      "Bb13sus4"
+    ],
+    "harmony_midi": [
+      [
+        44,
+        51,
+        55,
+        60,
+        63
+      ],
+      [
+        43,
+        48,
+        52,
+        59,
+        66
+      ],
+      [
+        49,
+        53,
+        56,
+        60,
+        63
+      ],
+      [
+        46,
+        51,
+        56,
+        60,
+        67
+      ]
+    ],
+    "voice_weights": [
+      0.26,
+      0.16,
+      0.18,
+      0.22,
+      0.18
+    ],
+    "colour_names": [
+      "rounded_wood",
+      "hollow_reed",
+      "glass_organ"
+    ],
+    "reimagination_semitones": 2.0,
+    "reimagination": {
+      "attack_seconds": 2.0,
+      "hold_seconds": 3.0,
+      "release_seconds": 2.0,
+      "cooldown_seconds": 1.0
+    },
+    "reserved_for_reimagination": [
+      "pitch",
+      "harmony"
+    ],
+    "evidence": "2026-10-11: project author approved the contrast in manual audition and real posterior-alpha audition. Selected as the mapping_audition default; original config/mapping_audition.json retained for comparison. Sustained maximum brightness for approximately 20 seconds sounded harsh; comfort has NOT passed. No timbre parameters, alpha calibration, or other mappings changed in this default-selection update.",
+    "brightness_exponent": 3.0
+  },
+  "association_checks": [
+    "alpha",
+    "blink",
+    "jaw"
+  ],
+  "voice_onset_policy": "unknown; text display and queue time measured separately"
+}

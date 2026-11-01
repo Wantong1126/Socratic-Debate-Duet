@@ -1,0 +1,11 @@
+{
+  "passed": true,
+  "duplicate_event_accepted_once": true,
+  "invalid_events_rejected": 7,
+  "original_music_frame_compatible": true,
+  "events_do_not_refresh_watchdog": true,
+  "persistent_synth_nodes": 1,
+  "cancel_verified": true,
+  "stop_released": true,
+  "listening": "not assessed; output muted"
+}

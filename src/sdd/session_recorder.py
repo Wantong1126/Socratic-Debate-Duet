@@ -61,12 +61,15 @@ class SessionRecorder:
         self.write('invitation_termination', termination.at, asdict(termination))
 
     def raw(self, *, at, sampled_at, samples, sample_rate, channels, units,
-            mode, participant_id='A'):
+            mode, participant_id='A', acquisition_quality=None):
         if mode not in ('live', 'fixture') or participant_id not in ('A', 'B'):
             raise ValueError('raw source mode/identity required')
-        self.write('raw', at, dict(sampled_at=sampled_at, samples=samples,
-                   sample_rate=sample_rate, channels=channels, units=units,
-                   mode=mode, participant_id=participant_id), live=mode == 'live')
+        data = dict(sampled_at=sampled_at, samples=samples,
+                    sample_rate=sample_rate, channels=channels, units=units,
+                    mode=mode, participant_id=participant_id)
+        if acquisition_quality is not None:
+            data['acquisition_quality'] = acquisition_quality
+        self.write('raw', at, data, live=mode == 'live')
 
     def close(self):
         self.stream.close()

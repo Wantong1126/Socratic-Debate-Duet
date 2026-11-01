@@ -45,6 +45,8 @@ s.waitForBoot({
         while({ ~eegOrganismV2[\stopping].not }, { 0.25.wait });
         OSCdef(\sddMusicControl).free;
         OSCdef(\sddMusicColourControl).free;
+        OSCdef(\sddBlinkEvent).free;
+        OSCdef(\sddBlinkCancel).free;
         OSCdef(\mappingInspect).free;
         4.wait;
         s.queryAllNodes;

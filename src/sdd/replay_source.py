@@ -60,7 +60,7 @@ class RawSampleReplay(ReplaySource):
     resampling, fabricated samples, or JSONL-write-time pacing).
     """
 
-    def __init__(self, directory, *, clock=time.monotonic):
+    def __init__(self, directory, *, clock=time.monotonic, tolerate_invalid_timestamps=False):
         import numpy as np
         super().__init__(directory, mode='raw', clock=clock)
         raw = [r for r in self.rows if r['kind'] == 'raw']
@@ -75,31 +75,39 @@ class RawSampleReplay(ReplaySource):
             stamps = np.asarray(data['sampled_at'], dtype=float)
             if samples.shape != (len(stamps), 8) or not len(stamps):
                 raise ValueError('raw samples must be eight columns with one LSL stamp each')
-            if not np.isfinite(stamps).all():
+            if not np.isfinite(stamps).all() and not tolerate_invalid_timestamps:
                 raise ValueError('raw LSL sample clock contains non-finite timestamps')
         rates = {float(r['data']['sample_rate']) for r in raw}
         if len(rates) != 1 or not 80 < next(iter(rates)) <= 2000:
             raise ValueError('inconsistent or unsupported raw sampling rate')
         self.sample_rate = rates.pop()
-        self.samples = np.concatenate([r['data']['samples'] for r in raw])
-        self.original_lsl = np.concatenate([r['data']['sampled_at'] for r in raw])
+        self.samples = np.concatenate([np.asarray(r['data']['samples'], dtype=float) for r in raw])
+        self.original_lsl = np.concatenate([np.asarray(r['data']['sampled_at'], dtype=float) for r in raw])
         self.written_at = np.concatenate([np.full(len(r['data']['samples']), r['t']) for r in raw])
-        self.relative = np.maximum.accumulate(self.original_lsl - self.original_lsl[0])
+        finite_stamps = self.original_lsl[np.isfinite(self.original_lsl)]
+        if not len(finite_stamps):
+            raise ValueError('raw recording has no finite sample timestamps')
+        self.sample_clock_origin = float(finite_stamps[0])
+        # Optional inspection retains invalid raw stamps. Only the playback
+        # scheduler holds the last known finite time; no raw stamps are repaired.
+        scheduling = np.where(np.isfinite(self.original_lsl), self.original_lsl, self.sample_clock_origin)
+        self.relative = np.maximum.accumulate(scheduling - self.sample_clock_origin)
         dt = np.diff(self.original_lsl)
-        if self.relative[-1] <= 0 or np.any(dt < -.1):
+        if self.relative[-1] <= 0 or (np.any(dt < -.1) and not tolerate_invalid_timestamps):
             raise ValueError('raw sample clock is stalled or backtracks more than 100ms')
         rail = self.metadata['config']['analysis']['rail_limit_uv'] * self.metadata['config']['analysis']['saturation_fraction']
         self.audit = dict(samples=len(self.samples), channels=list(expected), unit='uV',
             nominal_rate_hz=self.sample_rate, sample_span_seconds=float(self.relative[-1]),
             observed_rate_hz=float((len(self.samples)-1)/self.relative[-1]),
             backwards_timestamp_steps=int(np.sum(dt < 0)),
-            minimum_step_seconds=float(dt.min()), maximum_step_seconds=float(dt.max()),
+            minimum_step_seconds=float(np.nanmin(dt)), maximum_step_seconds=float(np.nanmax(dt)),
+            nonfinite_timestamps=int(np.sum(~np.isfinite(self.original_lsl))),
             gaps_over_100ms=int(np.sum(dt > .1)),
             nonfinite_by_channel=np.sum(~np.isfinite(self.samples), axis=0).tolist(),
             saturated_fraction_by_channel=np.mean(abs(self.samples) >= rail, axis=0).tolist(),
             flat_by_channel=(np.ptp(self.samples, axis=0) <= 1e-9).tolist(),
             timing_policy='raw LSL preserved; causal running maximum for playback; writer time unused')
-        if abs(self.audit['observed_rate_hz']/self.sample_rate-1) > .2:
+        if abs(self.audit['observed_rate_hz']/self.sample_rate-1) > .2 and not tolerate_invalid_timestamps:
             raise ValueError('raw recording arrival rate differs by more than 20 percent')
         self.index = 0
 

@@ -1,4 +1,137 @@
-# Current listening guide — 2026-10-07
+# Current listening guide – 2026-10-12
+
+## Unified single-person association check
+
+This is pre-performance practice: learning how one's activity changes one's
+continuous sound. It does not identify emotion, thought or reflection, and does
+not implement a two-person duet. `all` runs alpha, blink and jaw **sequentially**;
+only the current relationship controls sound. No number keys or V are needed.
+Q stops. A switch, pause or reset ends the check as INCOMPLETE.
+
+Run these commands from `D:\sdd-sonification`. Omit `--config` to use the approved
+`mapping_audition_brightness_contrast.json`. Old commands, including
+`--alpha-check-output`, remain available. Each invocation prints its actual output
+path at startup and shutdown; an existing path is preserved and a `_retry01`,
+`_retry02`, … sibling is created.
+
+**Manual all, 24 seconds per relationship (72 seconds total):**
+
+```powershell
+python -m src.sdd.mapping_audition --mode manual --association-check all --check-output reports/sdd_v1/association_checks/manual_all
+```
+
+Alpha and jaw demonstrate continuous low → middle → high → low. Blink demonstrates
+explicitly manual finite loudness dips/rebounds every four seconds, beginning at
+two seconds. No human raw is created and this does not establish physiological
+association. `--check-seconds 24` is optional; stage duration is in
+`config/association_check.json`. `--duration`/`--start` belong to the legacy player
+and are rejected here.
+
+**Before live:** enable CH5=P3, CH6=P4, CH7=vertical EOG, CH8=jaw/masseter EMG in
+the OpenBCI GUI and check raw/uV LSL. CH1–CH4 may be unused/zero. Each branch checks
+only its own required channels. Record the actual electrode positions, positive/
+negative input connections, per-channel reference/SRB settings and BIAS connection.
+The old alpha recording has zero CH7/CH8 and supplies no EOG/EMG evidence.
+
+Copy `config/association_montage.example.json` to
+`config/association_montage.local.json`. Replace every required `REPLACE` field
+with the actual wiring, edit enabled channels to match the GUI, and set
+`confirmed` to true after checking. The example is deliberately unconfirmed;
+it does not prescribe or certify an already-connected body montage.
+
+**Live all, automatic prompts and raw recording:**
+
+```powershell
+python -m src.sdd.mapping_audition --mode live --association-check all --stream-name obci_eeg1 --confirm-live-hardware --montage config/association_montage.local.json --check-output reports/sdd_v1/live_sessions/association_all_20261012
+```
+
+Use the actual LSL stream name. The actual path may receive a retry suffix.
+The configuration records the default order, all durations and repetitions:
+
+| Check | Personal calibration | Formal check | Owned sound parameter |
+| --- | --- | --- | --- |
+| alpha | Existing 30 s settling + 2 s window + 20 s valid personal baseline | Three 20 s eyes-open / 20 s eyes-closed rounds | Existing brightness, approved endpoints and x³ after 0.9 s music EMA |
+| blink | Independent 0.5–10 Hz causal branch; 5 s settling, 10 s valid rest baseline | Four single/interval prompt pairs, then 20 s no-voluntary-blink control | One finite -2 dB dip / +0.5 dB rebound per valid candidate |
+| jaw | Independent 20–90 Hz + 50 Hz notch; 3 s settling, 10 s relax, three 2 s light bite / 4 s relax pairs | Three bite/relax pairs; normal and emphasized reading, 20 s each | Existing continuous sound colour |
+
+Allow approximately 7–8 minutes plus receiver startup and any calibration wait.
+The display reports the current phase, elapsed time, alpha valid-baseline progress,
+body calibration range and invalid reason. Voice is queued on the existing
+independent speech worker; actual text/queue times are recorded, actual speech
+onset is **unknown**. Markers label instructions, never trigger feedback.
+
+Jaw uses the latest 250 ms RMS and freezes a personal range fitted from valid
+relax and light-bite data. The active range must exceed both the configured minimum
+span and rest/active ratio; quiet noise alone cannot establish it. Reading observes
+muscle feedback during speech and does not classify expressive emotion. Blink
+uses absolute filtered sample excursions, baseline-derived enter/exit thresholds,
+duration bounds and a refractory interval. These are initial candidate settings,
+**not a validated blink classifier**. Prompt counts are not actual action counts.
+
+Flat, non-finite or saturated required channels are unavailable/invalid. Large
+timestamp gaps reset the affected filters, windows, calibration and event state.
+Known GUI packet interpolation below 100 ms is retained in original sample order;
+it is not repaired into invented raw samples. During calibration, an interruption
+restarts the current calibration. After formal validation starts, sustained loss
+or a reset ends the trial as INCOMPLETE and preserves everything recorded so far.
+
+**Inspect the saved recording, no receiver or audio:**
+
+```powershell
+python -m src.sdd.mapping_audition --mode replay --association-check all --inspect --session reports/sdd_v1/live_sessions/association_all_20261012 --check-output reports/sdd_v1/association_checks/inspect_all
+```
+
+**Replay all from the same raw, choosing recorded valid stages automatically:**
+
+```powershell
+python -m src.sdd.mapping_audition --mode replay --association-check all --session reports/sdd_v1/live_sessions/association_all_20261012 --check-output reports/sdd_v1/association_checks/replay_all
+```
+
+Use the actual printed live directory in `--session`. Replay recalculates from raw
+with the recorded analysis/calibration rules, prints original/current code and
+sound versions, uses current sound configuration, follows recorded stage labels,
+and stops at the raw recording's end. It does not use saved amounts as input.
+Unavailable relationships are skipped with their channel/reason, without fake sound.
+
+For any of these commands replace `all` with `alpha`, `blink` or `jaw` to select
+one relationship. For the successful old alpha recording:
+
+```powershell
+python -m src.sdd.mapping_audition --mode replay --association-check alpha --session reports/sdd_v1/live_sessions/alpha_open_closed_20261011_04_retry01 --check-output reports/sdd_v1/association_checks/replay_old_alpha
+```
+
+No guessed start/duration is required. Selecting blink/jaw on that recording
+reports CH7/CH8 flatline; no receiver is started if there is nothing valid to play.
+Legacy marker timing is explicitly an approximation based on raw/receive offset;
+new recordings use raw sample indexes and sample-clock times for exact phase
+boundaries even when LSL packet timestamps backtrack slightly.
+
+`metadata.config` remains the actual processing configuration; sound config is
+separate. `records.jsonl` holds original eight-channel raw/LSL, acquisition quality,
+task markers, features and quality, personal calibration, candidate events and
+sent music controls. Feature/event payloads include original LSL time; JSONL `t`
+is write/receive time, never presented as sampling time. Inspect/replay writes
+`recomputed_features.jsonl`, candidate events, version comparison and sent controls.
+`association_check_summary.json` reports per-check COMPLETE/INCOMPLETE/UNAVAILABLE,
+per-stage raw/valid coverage and missing time, invalid reasons, calibration ranges,
+amount distribution, actual sent parameter ranges/top fractions and blink prompt/
+candidate times/counts. COMPLETE is protocol completion; counts are not accuracy;
+sent parameters do not establish listening, comfort or association success.
+
+The blink event OSC extension is `/sdd/blink/v1/event` with target A=0, session,
+event ID, increasing sequence, completion-to-send age (0–0.5 s), dip/rebound dB,
+dip/rise/return seconds. Receiver rejects duplicates/stale/out-of-range messages.
+`/sdd/blink/v1/cancel` (target, session) disables the envelope on phase exit/loss;
+the original stop and frame watchdog release/fade the original persistent node.
+The nine-value frame and existing music v1/v2 packets are unchanged.
+
+Three-way simultaneous modulation is **not complete**: actual SynthDef rendering
+confirmed that colour ≥1 replaces the brightness group mix with fixed palette
+spectra. See `reports/sdd_v1/association_check_20261012.md` for measured scan results,
+validation performed and the smallest proposed future repair. No palette rewrite
+or alpha/brightness tuning was made in this task. The author's contrast approval
+stands; sustained maximum brightness around 20 s remains harsh and comfort has
+**not passed**.
 
 ## Default brightness contrast audition — 2026-10-11
 

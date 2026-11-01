@@ -13,6 +13,7 @@ import uuid
 import base64
 import queue
 import threading
+import sys
 
 import numpy as np
 
@@ -254,6 +255,26 @@ def fresh_alpha_check_output(requested):
     return candidate
 
 
+def connect_live(args):
+    """Shared LSL acquisition validation for legacy and association entrypoints."""
+    if not args.confirm_live_hardware or not args.stream_name:
+        raise ValueError('live requires --stream-name and --confirm-live-hardware; confirm raw/uV montage')
+    from src.window_engine import connect_openbci_lsl, describe_lsl_stream
+    from .live_eeg import _unit
+    inlet, info, rate = connect_openbci_lsl(5, stream_name=args.stream_name)
+    try:
+        metadata = describe_lsl_stream(info)
+        if metadata.channel_count != 8:
+            raise ValueError('live audition requires exactly eight channels')
+        if any(u.lower() != 'unknown' and _unit(u) != 'uV' for u in metadata.channel_units):
+            raise ValueError('live metadata units conflict with confirmed uV configuration')
+        correction = inlet.time_correction(timeout=2)
+    except Exception:
+        inlet.close_stream()
+        raise
+    return inlet, metadata, rate, correction
+
+
 def run(args, config):
     # Validate ownership and raw data before opening any sound device.
     if args.input == 'posterior_alpha' and (args.candidate != 'brightness' or args.mode == 'manual'):
@@ -275,18 +296,8 @@ def run(args, config):
         print('SOURCE replay raw recomputation: ' + str(args.session), flush=True)
         print(json.dumps(source.audit), flush=True)
     elif args.mode == 'live':
-        if not args.confirm_live_hardware or not args.stream_name:
-            raise ValueError('live requires --stream-name and --confirm-live-hardware; GUI Raw/uV montage must match config/live_eeg.toml')
-        from src.window_engine import connect_openbci_lsl, describe_lsl_stream
-        from .live_eeg import _unit
-        inlet, info, rate = connect_openbci_lsl(5, stream_name=args.stream_name)
-        metadata = describe_lsl_stream(info)
-        if metadata.channel_count != 8:
-            raise ValueError('live audition requires exactly eight channels')
-        if any(u.lower() != 'unknown' and _unit(u) != 'uV' for u in metadata.channel_units):
-            raise ValueError('live metadata units conflict with confirmed uV configuration')
+        inlet, metadata, rate, correction = connect_live(args)
         processor = EnergyProcessor(tomllib.loads((ROOT/'config/live_eeg.toml').read_text(encoding='utf-8')), rate, args.input)
-        correction = inlet.time_correction(timeout=2)
         print('SOURCE live '+json.dumps(asdict(metadata))+'; 30s settling + 2s window + 20s baseline; input='+args.input, flush=True)
     else:
         print('SOURCE manual; keyboard amount or deterministic low-middle-high-low trajectory', flush=True)
@@ -669,6 +680,10 @@ def run(args, config):
 
 
 def main(argv=None):
+    # Keep Chinese stage prompts readable when launched through a Windows pipe.
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, 'reconfigure'):
+            stream.reconfigure(encoding='utf-8')
     os.chdir(ROOT)
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--config', default='config/mapping_audition_brightness_contrast.json')
@@ -690,8 +705,24 @@ def main(argv=None):
     parser.add_argument('--confirm-live-hardware', action='store_true')
     parser.add_argument('--alpha-check-output', type=Path,
         help='explicitly save a live 3x open/closed-eyes posterior-alpha check here')
+    parser.add_argument('--association-check', choices=('alpha', 'blink', 'jaw', 'all'))
+    parser.add_argument('--check-output', type=Path, help='association recording/report directory; repeats create a new sibling')
+    parser.add_argument('--association-config', type=Path, default=Path('config/association_check.json'))
+    parser.add_argument('--check-seconds', type=float, help='per-check manual demonstration duration (default 24s)')
+    parser.add_argument('--montage', type=Path, help='confirmed actual live enabled channels/electrode positions/reference/bias JSON')
     args = parser.parse_args(argv)
     config = load_config(args.config)
+    if args.association_check:
+        from .association_check import run_association
+        if args.check_seconds is not None and (not np.isfinite(args.check_seconds) or args.check_seconds <= 0):
+            parser.error('--check-seconds must be finite and positive')
+        try:
+            run_association(args, config)
+        except ValueError as exc:
+            parser.error(str(exc))
+        return
+    if args.check_output or args.montage or args.check_seconds is not None:
+        parser.error('--check-output, --montage and --check-seconds require --association-check')
     args.session = args.session or Path(config['session'])
     args.start = config['fragment_start_seconds'] if args.start is None else args.start
     args.duration = config['fragment_seconds'] if args.duration is None else args.duration

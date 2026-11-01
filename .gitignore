@@ -51,3 +51,11 @@ reports/sdd_v1/mapping_audition/**/*.json
 # Preserve previous audition assets on disk without adding them as new Git data.
 reports/archive/listening/previous_menu/*
 !reports/archive/listening/previous_menu/README.md
+
+# Association verification assets remain local; small result summaries are kept.
+config/association_montage.local.json
+reports/sdd_v1/association_validation/**/*.wav
+reports/sdd_v1/association_validation/**/*.osc
+reports/sdd_v1/association_validation/**/*.log
+reports/sdd_v1/association_validation/**/*.jsonl
+reports/sdd_v1/association_validation/**/render_scan.scd

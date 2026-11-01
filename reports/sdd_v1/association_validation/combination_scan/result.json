@@ -1,0 +1,34 @@
+{
+  "method": "actual SynthDef NRT render; identical voicing; dry output; FFT 9-11s after settling",
+  "results": [
+    {
+      "colour": 0.0,
+      "normalized_spectral_distance_low_vs_high": 0.6013637350243782,
+      "brightness_branch_weight_at_target": 1.0
+    },
+    {
+      "colour": 0.5,
+      "normalized_spectral_distance_low_vs_high": 0.32833106548023,
+      "brightness_branch_weight_at_target": 0.5
+    },
+    {
+      "colour": 1.0,
+      "normalized_spectral_distance_low_vs_high": 0.0,
+      "brightness_branch_weight_at_target": 0.0
+    },
+    {
+      "colour": 1.5,
+      "normalized_spectral_distance_low_vs_high": 0.0,
+      "brightness_branch_weight_at_target": 0.0
+    },
+    {
+      "colour": 2.0,
+      "normalized_spectral_distance_low_vs_high": 0.0,
+      "brightness_branch_weight_at_target": 0.0
+    }
+  ],
+  "simultaneous_control_complete": false,
+  "finding": "colour >= 1 replaces brightness-controlled groups with fixed-spectrum colour wavetables",
+  "minimal_proposal": "split each colour palette into the same four harmonic-group buffers and apply current musicGroups to each palette before normalization and colour interpolation; retain old endpoints for independent auditions; render and listen before adopting",
+  "comfort": "not assessed; approved brightness endpoint still requires comfort test"
+}

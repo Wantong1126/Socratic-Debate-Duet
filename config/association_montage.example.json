@@ -1,0 +1,15 @@
+{
+  "confirmed": false,
+  "enabled_channels": ["CH5", "CH6", "CH7", "CH8"],
+  "positions": {
+    "CH5": "REPLACE with actual P3 electrode and input connection",
+    "CH6": "REPLACE with actual P4 electrode and input connection",
+    "CH7": "REPLACE with actual vertical EOG electrode positions and +/- input connections",
+    "CH8": "REPLACE with actual jaw/masseter EMG electrode positions and +/- input connections"
+  },
+  "reference": "REPLACE with actual reference connections, including any per-channel SRB2 settings",
+  "bias": "REPLACE with actual BIAS connection",
+  "units": "uV",
+  "raw_stream": true,
+  "notes": "Copy to config/association_montage.local.json, record the actual wiring/enabled channels and confirm only after checking OpenBCI GUI raw/LSL. This example is not a claim that body channels are already connected."
+}
