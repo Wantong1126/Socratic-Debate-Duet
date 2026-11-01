@@ -260,7 +260,7 @@ def connect_live(args):
     if not args.confirm_live_hardware or not args.stream_name:
         raise ValueError('live requires --stream-name and --confirm-live-hardware; confirm raw/uV montage')
     from src.window_engine import connect_openbci_lsl, describe_lsl_stream
-    from .live_eeg import _unit
+    from src.window_engine import normalize_uv_unit as _unit
     inlet, info, rate = connect_openbci_lsl(5, stream_name=args.stream_name)
     try:
         metadata = describe_lsl_stream(info)

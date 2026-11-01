@@ -1,43 +1,37 @@
-# EEG sonification — start here
+# Socratic Debate Duet（SDD）
 
-Current workflow: one participant-A harmonic voice, raw human EEG replay and an explicit **reimagination** event. The latest menu offers level, melody, brightness, sound colour and harmony. The older pulse/effect menu is archived.
+现在做的是单人进入辩论前的练习：先学会“我的活动怎样改变我的声音”。两人辩论、自我声部辨认与 reimagination 是后续研究，当前没有把它们判为完成。
 
-From the repository root in PowerShell:
+日常只用一个入口：`python -m src.sdd.mapping_audition`。下一次佩戴前先看 [操作指南](docs/LISTENING_GUIDE.md)；算法、时间、接线和已知限制集中在 [技术记录](docs/TECHNICAL_NOTES.md)。
+
+| 当前关系 | 声音变化 | 当前边界 |
+| --- | --- | --- |
+| CH5/CH6 的 P3/P4 alpha | 连续明亮度 | 已有真人录音；对比度认可，持续最亮仍刺耳 |
+| CH7 垂直 EOG 的眨眼候选 | 一次短暂响度下凹、回弹 | 代码已接通，真人候选可靠性待检验 |
+| CH8 咬肌强度 | 连续 sound colour | 放松/轻咬合校准已实现，真人与朗读反馈待验收 |
+
+`all` 按顺序检查三项。没有实现三路同时有效调制；当前 colour 到簧管/玻璃端会盖掉 brightness。
+
+从项目根目录运行最短的试听：
 
 ```powershell
-& "C:\Users\cc_10\anaconda3\python.exe" -m src.sdd.mapping_audition
+python -m src.sdd.mapping_audition --mode manual --association-check all --check-output reports/sdd_v1/association_checks/manual_all
 ```
 
-The default reads the existing human resting session, recomputes F3 energy and plays a short fragment. No electrodes are needed for replay. The current `.venv` lacks its Python executable; the above installed Python has the tested dependencies.
+每项 24 秒。真人采集、无声检查和同份 raw 重放命令见操作指南。`--alpha-check-output` 命令保留。默认声音继续使用已认可的 brightness contrast 配置。
 
-- [Listening guide, keys, chords and loudness/brightness explanation](docs/LISTENING_GUIDE.md)
-- [Actual listener feedback and implementation/validation](reports/sdd_v1/listening_revision_20261007.md)
-- [Latest audition evidence and local audio](reports/sdd_v1/mapping_audition/README.md)
-- [Project plan and next human validation](SDD_V1_Plan/NEXT_CODEX_TASK.md)
-- [Documentation index](docs/README.md)
+当前目录只需认这些：
 
-## Where things belong
-
-| Directory | Purpose |
+| 位置 | 放什么 |
 | --- | --- |
-| `src/sdd/` | Current single-participant session, raw replay, quality, mapping and reimagination |
-| `src/sonification/` | Established frame/voicing transport and synthesis-facing decisions |
-| `sound/` | Existing SuperCollider receiver and harmonic SynthDef |
-| `scripts/` | Launch, render and runtime verification helpers |
-| `config/` | Montage, units, mapping ranges, note material and timing |
-| `tests/` | Protocol, processing, playback and receiver regressions |
-| `SDD_V1_Plan/` | Requirements with stable task IDs and dependencies |
-| `reports/sdd_v1/live_sessions/` | Existing human raw replay input; preserve it |
-| `recordings/`, `traces/` | Original reference/test inputs; preserve their paths |
-| `reports/sdd_v1/mapping_audition/20261007/` | Latest renders and curated evidence |
-| `docs/archive/`, `reports/archive/` | Earlier task instructions, reports and local audition assets |
-| `tidal/` | Earlier Tidal experiments; `BootTidal.hs` stays at root for compatibility |
+| `src/sdd/` | 当前流程、特征、raw 记录/重放和音乐映射 |
+| `src/eeg_control_session.py`、`src/eeg_preprocessing.py` | 共享因果 EEG 处理，不再藏在 demo 文件里 |
+| `src/sonification/`、`sound/` | 协议、持续声部、receiver 和既有音色资源 |
+| `config/` | 处理规则、声音参数和已填事实的接线记录 |
+| `tests/` | 自动检查；不是参与者需要做的动作 |
+| `scripts/dev/` | 两个开发工具：检查声音接收/退出；检查音色是否盖掉明亮度 |
+| `reports/sdd_v1/live_sessions/` | 真人 raw，保留原路径和数据 |
+| `reports/sdd_v1/association_validation/` | 最近一次统一检查的验证证据 |
+| `recordings/` | 保留的声音参考，属于数据，不是程序入口 |
 
-Generated WAVs, scores and local session logs are ignored; they remain on disk. Existing tracked recordings/raw inputs were neither removed nor republished by the cleanup. The selected reference remains `reports/sdd_v1/t01_render/g_lydian_transition.wav`; the voice-bank test uses `recordings/eeg_organism_v2_voicing/g_lydian_transition.wav`.
-
-```powershell
-python -m unittest discover -s tests -q
-python -m scripts.verify_mapping_runtime
-```
-
-Technical checks pass; revised sound identity, source recognition, comfort and live behavioral correspondence await human evaluation. The runtime currently owns A only. Reimagination is an external request, never an EEG-inferred argument flaw or success score.
+旧 demo、Tidal/audification 原型、归档文档、过期计划、无关测试与合成演示记录已删除。当前依赖的声音资源保留。真人 raw 和声音参考未删除；需要历史代码时使用 Git 历史，不在工作目录保留副本。

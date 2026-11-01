@@ -1,15 +1,41 @@
 {
   "confirmed": false,
-  "enabled_channels": ["CH5", "CH6", "CH7", "CH8"],
+  "known_setup_confirmed": true,
+  "participant_id": "A",
+  "enabled_channels": [
+    "CH5",
+    "CH6",
+    "CH7",
+    "CH8"
+  ],
+  "enabled_channels_note": "本次三项检查需要启用这四路；这是运行前的要求，不是对当前 GUI 状态的实测。CH1–CH4 不参与这三项检查，可以关闭或为零。",
   "positions": {
-    "CH5": "REPLACE with actual P3 electrode and input connection",
-    "CH6": "REPLACE with actual P4 electrode and input connection",
-    "CH7": "REPLACE with actual vertical EOG electrode positions and +/- input connections",
-    "CH8": "REPLACE with actual jaw/masseter EMG electrode positions and +/- input connections"
+    "CH1": "F3（既有六路 EEG 布局；本轮不使用）",
+    "CH2": "F4（既有六路 EEG 布局；本轮不使用）",
+    "CH3": "C3（既有六路 EEG 布局；本轮不使用）",
+    "CH4": "C4（既有六路 EEG 布局；本轮不使用）",
+    "CH5": "P3，左侧顶叶 EEG；与 CH6 一起计算 posterior alpha",
+    "CH6": "P4，右侧顶叶 EEG；与 CH5 一起计算 posterior alpha",
+    "CH7": "垂直 EOG，眼周电位；具体上下位置及正负输入在现有记录中未写明",
+    "CH8": "咬肌 EMG；具体侧别、贴放位置及正负输入在现有记录中未写明"
   },
-  "reference": "REPLACE with actual reference connections, including any per-channel SRB2 settings",
-  "bias": "REPLACE with actual BIAS connection",
+  "reference": "SRB2 耳夹参考，既有项目记录已确认；CH7/CH8 的单独 SRB 开关设置未记录，不能据此推定它们的差分接法。",
+  "bias": "使用 BIAS，既有项目记录已确认；BIAS 在身体上的具体贴放位置未记录。",
   "units": "uV",
   "raw_stream": true,
-  "notes": "Copy to config/association_montage.local.json, record the actual wiring/enabled channels and confirm only after checking OpenBCI GUI raw/LSL. This example is not a claim that body channels are already connected."
+  "stream_name": "obci_eeg1",
+  "nominal_sample_rate_hz": 250,
+  "stream_note": "已跑通 OpenBCI GUI 的 TimeSeriesRaw LSL；运行时仍读取实际采样率并检查八列数据。LSL 早期描述未给出通道标签/单位，因此布局和 uV 来自操作者确认，不是程序自动识别。",
+  "remaining_physical_details": [
+    "CH7 眼周电极的确切上下位置、正负输入和该通道 SRB 设置",
+    "CH8 咬肌电极的侧别、确切位置、正负输入和该通道 SRB 设置",
+    "BIAS 的实际贴放位置，以及本次 GUI 启用状态是否与上面的列表相符"
+  ],
+  "signal_history": "成功 alpha 录音 alpha_open_closed_20261011_04_retry01 中 CH7/CH8 全零，只能证明 alpha 路径。更早的 EOG 曾被标为近饱和。已有接线角色不等于身体通道质量已通过。",
+  "confirmed_note": "false 表示尚未核对本次实际启用状态及上述未记录细节，不表示要重新采购、选择布局或重做既有装配。核对后更新实际记录，再改为 true。",
+  "evidence_sources": [
+    "config/live_eeg.toml: source",
+    "docs/TECHNICAL_NOTES.md: confirmed montage facts and remaining unknown details",
+    "Git cca003f: original PRODUCT_REQUIREMENTS and t18_live_lsl reports (removed from worktree)"
+  ]
 }

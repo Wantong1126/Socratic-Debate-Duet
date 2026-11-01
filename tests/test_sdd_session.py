@@ -4,12 +4,10 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from src.sdd.fixture_source import control_fixture, simulated_raw
 from src.sdd.session_types import FrameEnvelope, SessionEvent
 from src.sdd.session_recorder import SessionRecorder
 from src.sdd.replay_source import ReplaySource
 from src.sdd.session_runtime import SessionRuntime
-from src.sonification.controls import single_dimension_baseline
 from src.sonification.protocol import OrganismControlSender
 
 
@@ -51,7 +49,8 @@ class SessionTests(unittest.TestCase):
             path = Path(tmp)/'record'
             with self.recorder(path) as recorder:
                 recorder.frame(self.frame())
-                recorder.raw(at=0, sampled_at=0, **simulated_raw(seed=123))
+                recorder.raw(at=0, sampled_at=[0.], samples=[[0.]*8], sample_rate=250,
+                    channels=['CH'+str(i) for i in range(1,9)], units=['uV']*8, mode='fixture')
                 recorder.event(SessionEvent('test', 0, 0, 'audience', 'A', 'button'))
                 recorder.frame(replace(self.frame(1, 0.25), values=(float('nan'),)*9))
                 with self.assertRaises(PermissionError):
@@ -65,17 +64,10 @@ class SessionTests(unittest.TestCase):
             self.assertFalse(rows[-1]['data']['valid'])
             raw_replay = ReplaySource(path, mode='raw', clock=Clock())
             self.assertEqual([r['kind'] for r in raw_replay.rows], ['raw', 'event'])
-            self.assertEqual(raw_replay.rows[0]['data']['samples'], simulated_raw(seed=123)['samples'])
+            self.assertEqual(raw_replay.rows[0]['data']['samples'], [[0.]*8])
 
-    def test_t04_reproducible_single_field_and_dropouts(self):
-        first = list(control_fixture(duration=3, dropout=[(1,2)]))
-        self.assertEqual(first, list(control_fixture(duration=3, dropout=[(1,2)])))
-        self.assertEqual(len(first), 8)
-        self.assertEqual(len({f.values[1:] for f in first}), 1)
-        self.assertEqual(simulated_raw(seed=123), simulated_raw(seed=123))
-        self.assertNotEqual(simulated_raw(seed=123), simulated_raw(seed=124))
 
-    def test_t05_replay_mode_pause_and_same_input_for_two_mappings(self):
+    def test_replay_pause_clock_drops_overdue_frames(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp)/'record'
             with self.recorder(path) as recorder:
@@ -99,10 +91,6 @@ class SessionTests(unittest.TestCase):
             self.assertEqual(len(a.poll()), 1)  # no overdue-frame burst
             with self.assertRaises(ValueError):
                 ReplaySource(path, mode='raw')
-            frame = FrameEnvelope(**b.rows[0]['data'])
-            mapped = [single_dimension_baseline(frame.control_frame(), field=field,
-                      fixed=(0.2,)*9) for field in ('energy', 'beta')]
-            self.assertNotEqual(mapped[0], mapped[1])
 
     def test_t06_latest_only_no_catchup_and_no_health_from_invalid(self):
         clock, client = Clock(), Client()
@@ -161,12 +149,6 @@ class SessionTests(unittest.TestCase):
         self.assertFalse(runtime.tick())
         self.assertEqual(client.messages, [])
 
-    def test_t09_mapping_freezes_all_other_dimensions(self):
-        fixed = (0.5, 0.24, 0.1, 0.12, 0.04, 0.82, 0.58, 0.28, 0.08)
-        for level in (0.2, 0.5, 0.8):
-            frame = replace(self.frame(), values=(level,)*9).control_frame()
-            output = single_dimension_baseline(frame, field='energy', fixed=fixed)
-            self.assertEqual(output.as_osc_values(), (level,)+fixed[1:])
 
 
 if __name__ == '__main__':

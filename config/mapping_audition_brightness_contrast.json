@@ -106,6 +106,6 @@
     "pitch",
     "harmony"
   ],
-  "evidence": "2026-10-11: project author approved the contrast in manual audition and real posterior-alpha audition. Selected as the mapping_audition default; original config/mapping_audition.json retained for comparison. Sustained maximum brightness for approximately 20 seconds sounded harsh; comfort has NOT passed. No timbre parameters, alpha calibration, or other mappings changed in this default-selection update.",
+  "evidence": "2026-10-11: project author approved the contrast in manual audition and real posterior-alpha audition. Selected as the mapping_audition default; obsolete comparison config removed during the 2026-11-01 cleanup; numeric sound settings unchanged. Sustained maximum brightness for approximately 20 seconds sounded harsh; comfort has NOT passed. No timbre parameters, alpha calibration, or other mappings changed in this default-selection update.",
   "brightness_exponent": 3.0
 }

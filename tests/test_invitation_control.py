@@ -2,10 +2,8 @@ import json
 import math
 from pathlib import Path
 import tempfile
-import tomllib
 import unittest
 
-from src.sdd.invitation_demo import run_demo
 from src.sdd.invitation_input import InvitationButton, InvitationEvent
 from src.sdd.invitation_osc import (
     INVITATION_CONTROL_ADDRESS,
@@ -220,29 +218,6 @@ class InvitationControlTests(unittest.TestCase):
         self.assertIn("NamedControl.kr(\n            \\invitationDiagnosticDepth, 0", core)
         self.assertIn("source = source * invitationDiagnosticGain", core)
 
-    def test_manual_demo_logs_decline_completion_and_existing_voice_packets(self):
-        config = tomllib.loads((ROOT/"config/sdd_v1.toml").read_text(encoding="utf-8"))
-        clock, client = Clock(), Client()
-        with tempfile.TemporaryDirectory() as tmp:
-            path = Path(tmp)/"demo.jsonl"
-            result = run_demo(
-                config=config, session_id="manual-test", log_path=path,
-                clock=clock, sleeper=clock.sleep, printer=lambda _: None,
-                control_client=client,
-            )
-            rows = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
-        self.assertEqual(result["events"], 2)
-        self.assertEqual(result["terminations"], ["declined", "completed"])
-        self.assertEqual(sum(row["kind"] == "invitation_event" for row in rows), 2)
-        self.assertEqual([row["data"]["reason"] for row in rows
-                          if row["kind"] == "termination"], ["declined", "completed"])
-        addresses = [address for address, _ in client.messages]
-        self.assertIn("/eeg/organism/v2/frame", addresses)
-        self.assertIn("/eeg/organism/v2/voicing", addresses)
-        self.assertIn(INVITATION_CONTROL_ADDRESS, addresses)
-        self.assertEqual(addresses[-1], "/eeg/organism/v2/stop")
-        all_text = json.dumps(rows).lower()
-        self.assertNotIn("success", all_text)
 
 
 if __name__ == "__main__":

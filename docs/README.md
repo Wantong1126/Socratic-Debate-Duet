@@ -1,9 +1,7 @@
-# Documentation index
+# 文档入口
 
-Start with [the current listening guide](LISTENING_GUIDE.md). It describes the five active candidates, the Abmaj7 progression and reimagination.
+- [日常操作](LISTENING_GUIDE.md)：只读这一份就能 manual / live / inspect / replay。
+- [重要技术记录](TECHNICAL_NOTES.md)：已知接线、三个算法、时间与校准、断流和记录、两个开发工具、还未验证什么。
+- [代码职责](ARCHITECTURE.md)：当前处理链和文件分工。
 
-For implementation boundaries, read [architecture](ARCHITECTURE.md). The current path is acquisition/replay → causal processing → quality/feature scaling → single-dimension mapping → session runtime → OSC → the continuing harmonic voice.
-
-The `ORGANISM_V2_*.md` files document earlier technical milestones and the original G Lydian experiments. Their original filenames and public protocol identifiers are preserved. They do not supersede current listener feedback or define the active audition menu.
-
-[Archived material](archive/README.md) holds completed overnight instructions, the previous listening guide and the old repository snapshot. Task requirements remain in `../SDD_V1_Plan/`; historical task IDs are not renumbered.
+只保留当前操作、技术记录和架构三份说明。旧实验、归档文档与过期计划已从工作目录删除，历史版本可从 Git 查看。真人 raw 和声音参考保留原路径。

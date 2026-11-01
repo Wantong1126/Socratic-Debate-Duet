@@ -1,18 +1,12 @@
-import threading
-import time
 import unittest
 
 import numpy as np
-from pythonosc.dispatcher import Dispatcher
-from pythonosc.osc_server import ThreadingOSCUDPServer
 
-from src.eeg_control_demo import (CONTROLS_PER_FRAME, MAX_CONTROL_HZ,
-                                  ControlSession, RateLimitedControlTransmitter,
-                                  parse_args, run_synthetic_tidal,
-                                  synthetic_controls, synthetic_sweep)
+from src.eeg_control_session import (CONTROLS_PER_FRAME, MAX_CONTROL_HZ,
+    ControlSession, RateLimitedControlTransmitter)
+from tests.signals import eeg_samples as synthetic_sweep
 from src.eeg_control_features import EEGControlFeatureEngine, control_names
 from src.eeg_preprocessing import StreamingEEGPreprocessor
-from src.tidal_osc import TidalControlOscSender
 
 RATE = 250.0
 
@@ -27,30 +21,8 @@ class NullSender:
         self.packet_count += len(controls)
 
 
-class FakeClock:
-    def __init__(self):
-        self.now = 0.0
-        self.sleeps = []
-
-    def monotonic(self):
-        return self.now
-
-    def sleep(self, seconds):
-        self.sleeps.append(seconds)
-        self.now += seconds
 
 
-class TimedSender(NullSender):
-    def __init__(self, clock, send_duration=0.0):
-        super().__init__()
-        self.clock = clock
-        self.send_duration = send_duration
-        self.send_times = []
-
-    def send(self, controls):
-        self.send_times.append(self.clock.now)
-        super().send(controls)
-        self.clock.now += self.send_duration
 
 
 class EEGControlTests(unittest.TestCase):
@@ -134,74 +106,15 @@ class EEGControlTests(unittest.TestCase):
         self.assertTrue(all(np.isfinite(list(session.frames[-1].raw.values()))))
         self.assertTrue(all(np.isfinite(list(session.frames[-1].normalized.values()))))
 
-    def test_synthetic_connection_controls_change_independently(self):
-        first = synthetic_controls(0.0)
-        second = synthetic_controls(1.0)
-        self.assertEqual(tuple(first), control_names())
-        self.assertTrue(all(0 <= value <= 1 and np.isfinite(value) for value in first.values()))
-        self.assertTrue(all(first[name] != second[name] for name in control_names()))
-        energy_values = [first[f"eeg{i}_energy"] for i in range(1, 7)]
-        self.assertGreater(len(set(energy_values)), 3)
 
-    def test_synthetic_rate_is_two_frames_and_36_messages_per_second(self):
-        clock = FakeClock()
-        sender = TimedSender(clock)
-        transmitter = run_synthetic_tidal(sender, control_hz=2.0, max_updates=5,
-                                           clock=clock.monotonic, sleeper=clock.sleep,
-                                           diagnostics=False)
-        self.assertEqual(sender.packet_count, 5 * CONTROLS_PER_FRAME)
-        np.testing.assert_allclose(np.diff(sender.send_times), 0.5, atol=1e-12)
-        frame_rate, message_rate = transmitter.rate_snapshot()
-        self.assertAlmostEqual(frame_rate, 2.0)
-        self.assertAlmostEqual(message_rate, 36.0)
-        self.assertTrue(clock.sleeps)
-        self.assertTrue(all(delay > 0 for delay in clock.sleeps))
 
-    def test_missed_deadlines_are_dropped_without_catch_up_bursts(self):
-        clock = FakeClock()
-        sender = TimedSender(clock, send_duration=1.5)
-        run_synthetic_tidal(sender, control_hz=2.0, max_updates=4,
-                            clock=clock.monotonic, sleeper=clock.sleep,
-                            diagnostics=False)
-        np.testing.assert_allclose(np.diff(sender.send_times), 2.0, atol=1e-12)
-        self.assertTrue(all(delay == 0.5 for delay in clock.sleeps))
 
-    def test_stop_event_exits_without_sending_or_sleeping(self):
-        stop = threading.Event(); stop.set()
-        clock = FakeClock(); sender = TimedSender(clock)
-        transmitter = run_synthetic_tidal(sender, control_hz=2.0,
-                                           clock=clock.monotonic, sleeper=clock.sleep,
-                                           stop_event=stop, diagnostics=False)
-        self.assertEqual((transmitter.frames_sent, sender.packet_count, clock.sleeps),
-                         (0, 0, []))
 
     def test_rate_limiter_rejects_unsafe_rates(self):
         with self.assertRaises(ValueError):
             RateLimitedControlTransmitter(NullSender(), MAX_CONTROL_HZ + 0.01)
 
-    def test_documented_modes_parse(self):
-        self.assertEqual(parse_args(["--mode", "synthetic-tidal"]).mode, "synthetic-tidal")
-        args = parse_args(["--mode", "tidal-live", "--calibration-seconds", "20"])
-        self.assertEqual((args.mode, args.calibration_seconds, args.control_hz),
-                         ("tidal-live", 20.0, 2.0))
 
-    def test_actual_udp_ctrl_packet_encoding(self):
-        received = []
-        dispatcher = Dispatcher()
-        dispatcher.map("/ctrl", lambda address, *args: received.append((address, args)))
-        server = ThreadingOSCUDPServer(("127.0.0.1", 0), dispatcher)
-        thread = threading.Thread(target=server.serve_forever, daemon=True); thread.start()
-        try:
-            sender = TidalControlOscSender("127.0.0.1", server.server_address[1])
-            sender.send({"eeg1_energy": 0.25, "eeg6_mobility": 0.75})
-            deadline = time.monotonic() + 2
-            while len(received) < 2 and time.monotonic() < deadline:
-                time.sleep(0.01)
-            self.assertEqual({item[1][0] for item in received}, {"eeg1_energy", "eeg6_mobility"})
-            self.assertTrue(all(item[0] == "/ctrl" and isinstance(item[1][1], float) for item in received))
-            sender.close()
-        finally:
-            server.shutdown(); server.server_close(); thread.join(timeout=2)
 
 
 if __name__ == "__main__":

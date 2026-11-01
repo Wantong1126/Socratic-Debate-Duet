@@ -26,7 +26,7 @@ class Clock:
 
 class MappingTests(unittest.TestCase):
     def setUp(self):
-        self.config = load_config(ROOT/'config/mapping_audition.json')
+        self.config = load_config(ROOT/'config/mapping_audition_brightness_contrast.json')
 
     def test_candidate_ownership_and_isolation(self):
         allowed = {

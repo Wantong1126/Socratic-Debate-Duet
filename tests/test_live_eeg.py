@@ -1,11 +1,11 @@
 import unittest
 from unittest.mock import patch
-from pathlib import Path
 
 from src import window_engine
-from src.sdd.live_eeg import _unit
+from src.window_engine import normalize_uv_unit as _unit
 from src.eeg_control_features import EEGControlFeatureEngine
-from src.eeg_control_demo import ControlSession, synthetic_sweep
+from src.eeg_control_session import ControlSession
+from tests.signals import eeg_samples as synthetic_sweep
 import numpy as np
 
 
@@ -109,12 +109,6 @@ class LiveEEGTests(unittest.TestCase):
         self.assertTrue(any(frame.normalized for frame, _ in frames))
         self.assertTrue(all(np.isfinite(timestamp) for _, timestamp in frames))
 
-    def test_live_energy_receiver_uses_current_receiver_without_recording(self):
-        harness = Path("scripts/run_live_energy_receiver.scd").read_text(encoding="utf-8")
-        self.assertIn("sound/eeg_organism_v2_receiver.scd", harness)
-        self.assertIn("LIVE_ENERGY_RECEIVER_READY", harness)
-        self.assertNotIn("prepareForRecord", harness)
-        self.assertNotIn(".record", harness)
 
 
 if __name__ == "__main__":

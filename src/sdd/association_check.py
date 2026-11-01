@@ -53,7 +53,7 @@ def versions(sound_config):
         commit = 'unknown'
     files = ['src/sdd/association_check.py', 'src/sdd/association_features.py',
              'src/sdd/audition_features.py', 'src/sdd/music_mapping.py',
-             'src/eeg_preprocessing.py', 'src/eeg_control_demo.py', 'src/eeg_control_features.py',
+             'src/eeg_preprocessing.py', 'src/eeg_control_session.py', 'src/eeg_control_features.py',
              'src/sdd/blink_protocol.py', 'src/sdd/replay_source.py', 'src/sdd/session_recorder.py',
              'sound/music_audition_control.scd', 'sound/eeg_harmonic_field_v2_core.scd']
     return dict(commit=commit, files_sha256={f: digest(ROOT/f) for f in files},

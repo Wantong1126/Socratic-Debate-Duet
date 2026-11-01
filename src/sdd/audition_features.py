@@ -4,7 +4,7 @@ import hashlib
 from pathlib import Path
 import numpy as np
 from scipy.signal import welch
-from src.eeg_control_demo import ControlSession
+from src.eeg_control_session import ControlSession
 from .replay_source import RawSampleReplay
 
 
