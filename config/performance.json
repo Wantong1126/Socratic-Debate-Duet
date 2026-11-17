@@ -1,0 +1,119 @@
+{
+  "tonic": "A minor pentatonic: A C D E G",
+  "groups_A": [
+    [
+      45,
+      52,
+      55,
+      60
+    ],
+    [
+      48,
+      55,
+      57,
+      64
+    ],
+    [
+      50,
+      57,
+      60,
+      67
+    ],
+    [
+      52,
+      55,
+      62,
+      69
+    ],
+    [
+      43,
+      50,
+      57,
+      60
+    ],
+    [
+      45,
+      55,
+      62,
+      64
+    ]
+  ],
+  "groups_B": [
+    [
+      69,
+      72,
+      76,
+      79
+    ],
+    [
+      72,
+      76,
+      79,
+      81
+    ],
+    [
+      74,
+      76,
+      81,
+      84
+    ],
+    [
+      76,
+      79,
+      81,
+      86
+    ],
+    [
+      67,
+      74,
+      79,
+      81
+    ],
+    [
+      69,
+      76,
+      79,
+      84
+    ]
+  ],
+  "brightness_normal": [
+    1,
+    1,
+    1,
+    1
+  ],
+  "brightness_bright": [
+    0.18,
+    1,
+    1,
+    1
+  ],
+  "note_interval_seconds": 1.4,
+  "chord_crossfade_seconds": 2.5,
+  "note_crossfade_seconds": 0.04,
+  "note_attack_seconds": 0.8,
+  "note_release_seconds": 5,
+  "frequency_range_hz": [
+    40,
+    1400
+  ],
+  "master_energy": 0.55,
+  "output_trim": 0.42,
+  "reverb_mix": 0.18,
+  "reverb_seconds": 3.0,
+  "roles": {
+    "A": {
+      "reverb_mix": 0.4,
+      "reverb_seconds": 9,
+      "cutoff_hz": 1800,
+      "attack_seconds": 2.5,
+      "release_seconds": 6
+    },
+    "B": {
+      "reverb_mix": 0.35,
+      "reverb_seconds": 8,
+      "cutoff_hz": 2400
+    }
+  },
+  "resonance_q": 1.1
+}

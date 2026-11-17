@@ -1,5 +1,9 @@
 # Socratic Debate Duet（SDD）
 
+双人演奏的新需求已整理为 [需求基准](docs/REQUIREMENTS.md) 和 [实现清单](docs/IMPLEMENTATION_PLAN.md)。F1 双声部音乐基础已接入现有入口，当前使用固定控制输入验收；双人采集与后续映射尚未完成。下面的单人流程仍可运行。
+
+F1 实时验收：`python -m src.sdd.mapping_audition --performance --mode manual`。离线导出加 `--render-performance`；具体前后对照、试听秒数和验证边界见 [F1 验收说明](docs/F1_ACCEPTANCE.md)。
+
 现在做的是单人进入辩论前的练习：先学会“我的活动怎样改变我的声音”。两人辩论、自我声部辨认与 reimagination 是后续研究，当前没有把它们判为完成。
 
 日常只用一个入口：`python -m src.sdd.mapping_audition`。下一次佩戴前先看 [操作指南](docs/LISTENING_GUIDE.md)；算法、时间、接线和已知限制集中在 [技术记录](docs/TECHNICAL_NOTES.md)。

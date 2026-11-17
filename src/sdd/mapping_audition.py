@@ -728,6 +728,12 @@ def main(argv=None):
     parser.add_argument('--actions', type=Path, help='explicit scripted keyboard actions for reproducible diagnostics')
     parser.add_argument('--inspect', action='store_true')
     parser.add_argument('--render-all', action='store_true')
+    parser.add_argument('--performance', action='store_true', help='F1 duet engine with fixed diagnostic controls')
+    parser.add_argument('--render-performance', action='store_true', help='NRT rendering of the same duet engine')
+    parser.add_argument('--performance-config', type=Path, default=ROOT/'config/performance.json')
+    parser.add_argument('--performance-output', type=Path, default=ROOT/'reports/sdd_v1/f1_acceptance')
+    parser.add_argument('--parts', choices=('A', 'B', 'duet'), default='duet')
+    parser.add_argument('--compare-core', type=Path, help='saved pre-change core for identical-score comparison')
     parser.add_argument('--stream-name')
     parser.add_argument('--confirm-live-hardware', action='store_true')
     parser.add_argument('--alpha-check-output', type=Path,
@@ -738,6 +744,14 @@ def main(argv=None):
     parser.add_argument('--check-seconds', type=float, help='per-check manual demonstration duration (default 24s)')
     parser.add_argument('--montage', type=Path, help='confirmed actual live enabled channels/electrode positions/reference/bias JSON')
     args = parser.parse_args(argv)
+    if args.performance:
+        if args.mode != 'manual' or args.association_check or args.render_all or args.invitation or args.session or args.actions:
+            parser.error('F1 --performance requires --mode manual and fixed controls; acquisition arrives in F2')
+        from .performance import run_performance
+        run_performance(args)
+        return
+    if args.render_performance or args.compare_core:
+        parser.error('--render-performance and --compare-core require --performance')
     config = load_config(args.config)
     if args.association_check:
         from .association_check import run_association

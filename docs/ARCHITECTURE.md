@@ -36,3 +36,11 @@ Obsolete demos, alternate acquisition paths and their tests/docs/configs are
 deleted, not wrapped or archived in the worktree. Git retains committed history.
 Do not duplicate LSL discovery, filtering, calibration or OSC schemas. User-facing
 instructions and technical facts are in LISTENING_GUIDE.md and TECHNICAL_NOTES.md.
+
+## F1 双声部音乐基础补充（2026-11-16）
+
+现有 `mapping_audition` 入口通过 `--performance --mode manual` 调用 `performance.py`。`PerformanceEngine` 为 A/B 维护独立 `ParticipantState`，输出标准 scsynth 控制消息；实时 `Score.play` 和 NRT `Score.recordNRT` 使用同一组消息与 SynthDef 工厂，没有独立演示合成器。该固定控制诊断还没有接入双流采集，原有单人架构章节仍描述旧模式。
+
+`config/performance.json` 列出 A/B 各六组五声音阶 MIDI、频谱端点、包络与固定诊断速度。两个参与者对应两个 Synth；每个 Synth 内部 A/B bank 仅供换音交叉淡化，不能视作参与者。A 普通换弦不重启持续生命包络；B 使用独立短起落包络与主机逐音时钟。现有 harmonic-field 核心仅在 `performanceBandlimited` preset 下启用逐泛音带宽保护和逐音包络，旧录音路径保留。频谱变化与后级增益分开；没有自主 LFO 或 jaw→colour/amplitude 映射。
+
+实现顺序与边界以 [实施清单](IMPLEMENTATION_PLAN.md) 为准；声音、验证与试听命令见 [F1 验收](F1_ACCEPTANCE.md)。

@@ -38,7 +38,7 @@
     // Compile the approved harmonic envelope into four small persistent local
     // wavetables. This keeps the graph narrow enough for an already-running
     // default scsynth while preserving every configured exact harmonic number.
-    weightedShapes = harmonicNumbers.collect { |harmonic, index|
+    weightedShapes = preset[\performancePartialShape] ? harmonicNumbers.collect { |harmonic, index|
         var frequency, f2, numerator, denominator, aDb, compensation;
         var groupIndex, betaShape, betaPosition, ceilingRatio, betaTrim;
         groupIndex = groupIndexes[index];
@@ -213,12 +213,28 @@
             weightNorm = (weights.collect(_.squared).sum + 1e-9).sqrt;
             groups = wavetableBuffers.collect { |buffer, index|
                 var voiceMix;
-                voiceMix = Mix(Osc.ar(
+                voiceMix = if(preset[\performanceBandlimited] ? false) {
+                    // Per-note partial rejection BEFORE oscillation/mixing. The
+                    // old single wavetable aliases at B's higher register.
+                    Mix(frequencies.collect { |frequency, slot|
+                        Mix(harmonicGroups[index].collect { |harmonic|
+                            var partial, taper;
+                            partial = frequency * harmonic;
+                            taper = ((SampleRate.ir * 0.45 - partial)
+                                / (SampleRate.ir * 0.05)).clip(0, 1);
+                            SinOsc.ar(partial.min(SampleRate.ir * 0.45), 0,
+                                weightedShapes[harmonicNumbers.indexOf(harmonic)] * taper
+                                / (1 + (partial / 3500).pow(4)).sqrt)
+                        }) * weights[slot] / weightNorm
+                    })
+                } {
+                    Mix(Osc.ar(
                     buffer,
                     frequencies,
                     0,
                     weights / weightNorm
-                ));
+                    ))
+                };
                 Pan2.ar(
                     voiceMix
                         * groupControls[index]
@@ -244,10 +260,27 @@
             NamedControl.kr(\voicingBank, 0).clip(0, 1),
             NamedControl.kr(
                 \voicingCrossfade, preset[\voicingCrossfade]
-            ).clip(0.1, 5),
+            ).clip(if(preset[\performanceBandlimited] ? false) { 0.005 } { 0.1 }, 5),
             warp: \sin
         ) * 2 - 1;
-        source = XFade2.ar(sourceA, sourceB, bankPosition);
+        source = if(preset[\performanceBandlimited] ? false) {
+            // B switches only while its previous 170 ms envelope is silent.
+            // A retains its continuous chord crossfade.
+            Select.ar(NamedControl.kr(\noteMode, 0), [
+                XFade2.ar(sourceA, sourceB, bankPosition),
+                Select.ar(NamedControl.kr(\voicingBank, 0), [sourceA, sourceB])
+            ])
+        } { XFade2.ar(sourceA, sourceB, bankPosition) };
+        if(preset[\performanceBandlimited] ? false) {
+            // B articulation is separate from the persistent pad's life envelope.
+            // A keeps gain 1 and never restarts its life envelope on chord changes.
+            source = source * Select.kr(NamedControl.kr(\noteMode, 0), [
+                1, EnvGen.kr(Env.perc(
+                    NamedControl.kr(\noteAttack, 0.04),
+                    NamedControl.kr(\noteRelease, 0.11), curve: [\sine, -4]),
+                    NamedControl.tr(\noteTrigger, 0))
+            ]);
+        };
         // Diagnostic-only audibility. Depth defaults to zero, so the normal
         // runtime remains unchanged. The dedicated demo enables it explicitly.
         source = source.sanitize;

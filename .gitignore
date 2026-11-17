@@ -18,6 +18,7 @@ reports/sdd_v1/live_sessions/
 # Generated audition/developer output
 reports/dev/
 reports/sdd_v1/mapping_audition/
+reports/sdd_v1/f1_acceptance/
 reports/sdd_v1/association_checks/
 reports/sdd_v1/association_validation/**/*.wav
 reports/sdd_v1/association_validation/**/*.osc
