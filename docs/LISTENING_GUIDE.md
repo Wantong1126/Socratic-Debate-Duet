@@ -1,5 +1,7 @@
 # 日常操作 — 单人声音关联练习
 
+双人开发当前进入 F2 的静音采集检查：同一入口加 `--performance --acquire-only --mode live`，显式指定 A/B 的 source_id；[完整命令与验收](F2_ACCEPTANCE.md)。本项不播放声音，三轮手动校准与演出阶段仍待实现。以下为原有单人操作。
+
 只用 `python -m src.sdd.mapping_audition` 这一个入口。从 `D:\sdd-sonification` 运行；每次开始和结束都会打印实际目录。目录已存在时生成 retry 新目录。
 
 ## 1. 先听声音，不用戴电极

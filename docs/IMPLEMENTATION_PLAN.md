@@ -57,7 +57,9 @@
 
 ### F2 — 双人采集、校准与阶段
 
-状态：待实现。
+状态：第一项「独立双路采集与记录」已实现，软件验收通过；三轮手动校准与阶段仍待实现。实际双板接入待验证。详见 [F2 分项验收与命令](F2_ACCEPTANCE.md)。
+
+2026-11-18：现有入口 `--performance --acquire-only --mode live/replay` 使用 `duet_acquisition.py`，按 source_id 显式绑定 A/B；复用 `window_engine` 发现/选择、`ControlSession` 因果处理及 `SessionRecorder` / `ReplaySource`。保存独立时钟映射、原始八列、参与者身份与质量；单人可独立检查。此项静音，不把 legacy 自动归一化当作三轮校准，也不接入 F3–F6。下一项按原顺序为文本三轮手动校准与可追溯样本检查。
 
 对应：IN-01/02/03、ST-01/02/03/04、CAL-01/02、RT-01/02。
 
@@ -179,7 +181,7 @@
 | --- | --- | --- |
 | F0 需求与方案 | 完成 | 本文与 REQUIREMENTS.md；已纳入本轮最新回复 |
 | F1 双声部基础 | 实现/软件与音频验证通过，待试听 | performance.py、performance.json、现有核心；[验收与命令](F1_ACCEPTANCE.md) |
-| F2 双人采集/校准/阶段 | 待实现 | 无 |
+| F2 双人采集/校准/阶段 | 采集分项软件通过；校准/阶段待实现；双板待验证 | duet_acquisition.py；[验收与命令](F2_ACCEPTANCE.md) |
 | F3 概率与时钟 | 待实现 | 无 |
 | F4 alpha 两态 | 待实现 | 无 |
 | F5 音高事件 | 待实现 | 无 |

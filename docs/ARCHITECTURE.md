@@ -27,6 +27,7 @@ Processing config stays in metadata.config; sound config is separate.
 
 ## Current entry points
 
+- F2 input check: `python -m src.sdd.mapping_audition --performance --acquire-only --mode live/replay ...`. `duet_acquisition.py` reuses shared LSL selection, independent `ControlSession` instances, and existing recorder/replay. It records raw inputs and quality without starting audio. Manual calibration and phase routing remain pending; see [acceptance](F2_ACCEPTANCE.md).
 - Daily use: `python -m src.sdd.mapping_audition --association-check all ...`.
 - Original mapping-audition menu and `--alpha-check-output` remain supported.
 - Audio development tools: `scripts/dev/`; see its README for two explicit uses.

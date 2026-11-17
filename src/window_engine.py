@@ -58,10 +58,8 @@ def list_openbci_lsl(wait_time=5.0, expected_channels=EXPECTED_CHANNELS):
             and stream.channel_count() == expected_channels]
 
 
-def connect_openbci_lsl(wait_time=5.0, expected_channels=EXPECTED_CHANNELS,
-                        stream_name=None, source_id=None):
-    """Resolve one explicitly selected eight-channel EEG stream."""
-    streams = list_openbci_lsl(wait_time, expected_channels)
+def select_openbci_stream(streams, stream_name=None, source_id=None):
+    """Select without opening an inlet; reusable for atomic duet validation."""
     if stream_name is not None:
         streams = [stream for stream in streams if stream.name() == stream_name]
     if source_id is not None:
@@ -78,6 +76,14 @@ def connect_openbci_lsl(wait_time=5.0, expected_channels=EXPECTED_CHANNELS,
         raise RuntimeError("Multiple matching streams found: " + choices
                            + ". Select one with --stream-name or --source-id.")
     stream = streams[0]
+    return stream
+
+
+def connect_openbci_lsl(wait_time=5.0, expected_channels=EXPECTED_CHANNELS,
+                        stream_name=None, source_id=None):
+    """Resolve one explicitly selected eight-channel EEG stream."""
+    stream = select_openbci_stream(list_openbci_lsl(wait_time, expected_channels),
+                                   stream_name, source_id)
     sample_rate = float(stream.nominal_srate())
     if sample_rate <= 0:
         raise RuntimeError("The stream does not report a valid sampling rate.")
