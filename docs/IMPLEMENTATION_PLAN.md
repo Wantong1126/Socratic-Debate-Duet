@@ -1,6 +1,6 @@
 # SDD 实现清单与验收对应
 
-更新：2026-11-16。需求来源：[需求基准](REQUIREMENTS.md)。本文是目标实施顺序，不表示已有功能。旧实现事实仍见 [架构](ARCHITECTURE.md) 与 [技术记录](TECHNICAL_NOTES.md)。
+更新：2026-11-18。需求来源：[需求基准](REQUIREMENTS.md)。本文是目标实施顺序，不表示已有功能。旧实现事实仍见 [架构](ARCHITECTURE.md) 与 [技术记录](TECHNICAL_NOTES.md)。
 
 ## 1. 工作规则
 
@@ -20,7 +20,7 @@
 | 双路输入与连接 | src/window_engine.py；src/sdd/mapping_audition.py 的 connect_live | 提取/复用连接逻辑；为 A/B 分别绑定流和处理器，避免复制 LSL 发现与时间逻辑 |
 | EEG 特征 | src/eeg_preprocessing.py；src/eeg_control_session.py；src/eeg_control_features.py；src/sdd/audition_features.py | 复用六通道功率与因果滤波；每通道独立有效性、本人基线；alpha 建立双类校准及两态判定 |
 | EOG/EMG | src/sdd/association_features.py | 保留独立原始列、滤波与候选事件；EMG 输出只成为 speed 输入；禁止 EEG 低通误用于 EMG |
-| 音乐决策 | src/sdd/music_mapping.py；src/sdd/performance.py | 保留旧录音兼容；F1 的 PerformanceEngine/ParticipantState 已集中维护独立音组、逐音与 brightness 目标；概率与 speed 输入待 F3 |
+| 音乐决策 | src/sdd/music_mapping.py；src/sdd/performance.py | 保留旧录音兼容；PerformanceEngine/ParticipantState 维护独立音组、逐音与 brightness 目标；已支持按已归一化能量抽组，真实基线与 speed 接入待完成 |
 | 调度与事件仲裁 | src/sdd/session_runtime.py；src/sdd/blink_protocol.py | 新增或提取 performance_scheduler.py，维护 A 选弦、B 5 秒选组、B 逐音时钟和事件优先级 |
 | 最终流程与阶段 | src/sdd/mapping_audition.py；src/sdd/association_check.py；src/sdd/performance.py | F1 已从现有入口 --performance 调用统一音乐引擎；校准、关联建立和演出阶段待 F2/F7 接入 |
 | OSC 与接收 | src/sonification/protocol.py；sound/eeg_organism_v2_receiver.scd；sound/music_audition_control.scd | 明确参与者目标、会话、控制序号、事件 ID 与新鲜度；扩展双人路由，不把 A/B bank 当参与者 |
@@ -57,9 +57,11 @@
 
 ### F2 — 双人采集、校准与阶段
 
-状态：第一项「独立双路采集与记录」已实现，软件验收通过；三轮手动校准与阶段仍待实现。实际双板接入待验证。详见 [F2 分项验收与命令](F2_ACCEPTANCE.md)。
+状态：第一项「独立双路采集与记录」已实现，软件回归、本机双路收样、落盘、分别暂停/恢复及同输入重放通过；USB 拔插和双人佩戴待验证，三轮手动校准与阶段仍待实现。详见 [F2 分项验收与命令](F2_ACCEPTANCE.md)。
 
 2026-11-18：现有入口 `--performance --acquire-only --mode live/replay` 使用 `duet_acquisition.py`，按 source_id 显式绑定 A/B；复用 `window_engine` 发现/选择、`ControlSession` 因果处理及 `SessionRecorder` / `ReplaySource`。保存独立时钟映射、原始八列、参与者身份与质量；单人可独立检查。此项静音，不把 legacy 自动归一化当作三轮校准，也不接入 F3–F6。下一项按原顺序为文本三轮手动校准与可追溯样本检查。
+
+同日操作核对修正：官方 GUI 的 source_id 可相同，已支持 `--stream-name-a/b`（可与 source_id 联合筛选）。诊断模式固定到已解析的 outlet，不自动恢复到其他同 ID 发布端；上游重建 outlet 后需重新运行采集命令。暂停送样本与拔插 dongle/重建发布端分开验收，后者尚未实测。详见 F2 分项说明。
 
 对应：IN-01/02/03、ST-01/02/03/04、CAL-01/02、RT-01/02。
 
@@ -75,11 +77,11 @@
 
 ### F3 — 能量概率、咬肌 speed 与三个音乐时钟
 
-状态：待实现。
+状态：首项「有效能量概率抽选」已从现有入口完成软件与离线音频验收，待主观试听。真实基线接入及三种新时钟尚未实现，不依赖 F2 完成来验收首项。
 
 对应：SEL-01/02/03、SPD-01/02/03、B-01/02/03、RT-03。
 
-- 构建仅使用有效 EEG 候选的稳定概率计算，保存随机种子和实际抽选。
+- 已实现：只接收 A/B 各自 CH1–CH6 已归一化能量与布尔有效掩码；先掩码再做稳定 softmax，合法零值保留，空集合不抽样。使用独立的 A/B 随机流，记录公共种子、概率和实际选中通道。覆盖 SEL-01 的抽选段、SEL-03、SEL-02 的候选隔离；不含真人基线或咬肌 speed。
 - A 使用咬肌驱动的 0.125–0.5 次/秒选弦时钟。
 - B 使用咬肌驱动的 1.25–5 音/秒逐音时钟，同时维护固定五秒的选组时钟。
 - B 概率依据每 0.3 秒刷新；不要在刷新时发新音、抽组或重置时钟。
@@ -91,6 +93,23 @@
 验收：同一领先 EEG 通道下其他有效组仍可被选中；无效候选不会被选中；相同 EEG 下改变 jaw 只改变对应 speed；B 五秒选组周期不随 jaw 变化；数据刷新与音符发生可分别观察。
 
 必要软件验证：可控时钟验证三种周期、途中换组和停顿恢复；固定种子验证候选路由与复现，不用随机样本数量冒充艺术听感。
+
+**首项独立验收**：从仓库根目录运行同一个演奏入口；不启动 LSL，不读真人 raw。回放只用 F1 已有的抽选机会（A 0.03/4.04 秒、B 0.04/12.04 秒），不是 F3 的正式选择或数据刷新时钟。
+
+```powershell
+python -m src.sdd.mapping_audition --performance --mode replay --session config/performance_selection_fixture.json --render-performance
+```
+
+输出 `reports/sdd_v1/f3_selection/{before.wav,after.wav,input.json,manifest.json}`。种子 8 下，CH1 一直是最高的有效能量，A 抽到 CH1→CH2，B 抽到 CH1→CH5；更高但无效的 A CH3 / B CH4 权重为 0，恢复有效的 CH6 即使为 0 也重新进入候选。没有首次有效抽选的声部不发音；已选组后的整路失效策略仍归 F6。
+
+前后使用相同 Winter 合成器、固定普通明亮度、增益、空间、包络和逐音时点；随抽选改变的只有音组。保持播放音量一致，在两版同一秒点对听：
+
+| 听哪段 | 判断什么 |
+| --- | --- |
+| 6.2–7.8 秒（A） | 4.04 秒已换组，听持续低弦是否从 D3 起的和弦变为 C3 起的和弦，改后留意 E4；不是一次亮度或速度切换 |
+| 13.2–15.4 秒（B） | 12.04 秒抽组，12.64 秒下一音才生效；比较 E5→G5 与 G4→D5，音符间隔仍为 1.4 秒 |
+
+已验证：6 项新增、96 项全量测试通过（UDP 回环在沙箱外通过）。`before.wav` 与改动前用固定普通明亮度渲染的 WAV 字节相同；两版均为 48 kHz 双声道、无削波、静音尾部。频谱确认 A 的 D3 / E4 和 B 的 E5 / G4 对比；全无效 fixture 的改后 WAV 峰值为 0。听感仍待作者验收。下一项是 A 的 0.125–0.5 次/秒选弦时钟。
 
 ### F4 — Alpha 两态 brightness
 
@@ -181,8 +200,8 @@
 | --- | --- | --- |
 | F0 需求与方案 | 完成 | 本文与 REQUIREMENTS.md；已纳入本轮最新回复 |
 | F1 双声部基础 | 实现/软件与音频验证通过，待试听 | performance.py、performance.json、现有核心；[验收与命令](F1_ACCEPTANCE.md) |
-| F2 双人采集/校准/阶段 | 采集分项软件通过；校准/阶段待实现；双板待验证 | duet_acquisition.py；[验收与命令](F2_ACCEPTANCE.md) |
-| F3 概率与时钟 | 待实现 | 无 |
+| F2 双人采集/校准/阶段 | 采集软件、本机双路暂停/恢复及重放通过；USB 拔插和双人佩戴待验证；校准/阶段待实现 | duet_acquisition.py；[验收与命令](F2_ACCEPTANCE.md) |
+| F3 概率与时钟 | 首项概率抽选软件与离线音频通过；听感待试听，三个时钟待实现 | performance.py、performance_selection_fixture.json；见 F3 首项命令 |
 | F4 alpha 两态 | 待实现 | 无 |
 | F5 音高事件 | 待实现 | 无 |
 | F6 无效与恢复 | 待实现 | 无 |

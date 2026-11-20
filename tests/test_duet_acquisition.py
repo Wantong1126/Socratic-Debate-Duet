@@ -102,6 +102,23 @@ class DuetInputTests(unittest.TestCase):
         for inlet in inlets:
             inlet.close_stream.assert_called_once()
 
+    def test_stock_gui_shared_source_id_selects_by_name_and_disables_ambiguous_recovery(self):
+        from src import window_engine as lsl
+        a = FakeStream('participant_A', 'openbcigui', 'uid-A')
+        b = FakeStream('participant_B', 'openbcigui', 'uid-B')
+        with patch.object(lsl, 'list_openbci_lsl', return_value=[b, a]), \
+                patch.object(lsl, 'StreamInlet') as inlet, \
+                patch('pylsl.local_clock', return_value=90):
+            with self.assertRaisesRegex(RuntimeError, 'Multiple matching'):
+                connect_inputs({'A': 'openbcigui', 'B': 'openbcigui'})
+            inlet.assert_not_called()
+            inlet.return_value.time_correction.return_value = 0
+            connections = connect_inputs({'A': {'stream_name': 'participant_A'},
+                                          'B': {'stream_name': 'participant_B'}}, clock=lambda: 100)
+            self.assertEqual(connections['A']['metadata']['uid'], 'uid-A')
+            self.assertEqual(connections['B']['metadata']['uid'], 'uid-B')
+            self.assertTrue(all(call.kwargs['recover'] is False for call in inlet.call_args_list))
+
     def test_existing_entrypoint_live_recording_and_same_input_replay(self):
         c, clock = config(), Clock()
         x, t = samples()
@@ -125,11 +142,13 @@ class DuetInputTests(unittest.TestCase):
             live, replay = Path(tmp)/'live', Path(tmp)/'replay'
             def live_run(args, _):
                 live_result.update(run_acquisition(args, c, clock=clock, sleep=clock.sleep))
-            with patch('src.sdd.duet_acquisition.connect_inputs', return_value=connections), \
+            with patch('src.sdd.duet_acquisition.connect_inputs', return_value=connections) as connect, \
                     patch('src.sdd.duet_acquisition.run_acquisition', side_effect=live_run):
                 main(['--performance', '--acquire-only', '--mode', 'live', '--duration', '4',
-                      '--confirm-live-hardware', '--source-id-a', 'A', '--source-id-b', 'B',
+                      '--confirm-live-hardware', '--stream-name-a', 'participant_A', '--stream-name-b', 'participant_B',
                       '--acquisition-output', str(live)])
+            self.assertEqual(connect.call_args.args[0], {'A': {'stream_name': 'participant_A'},
+                                                        'B': {'stream_name': 'participant_B'}})
             for inlet in inlets.values(): self.assertTrue(inlet.closed)
             rows = [json.loads(line) for line in (live/'records.jsonl').read_text().splitlines()]
             raw = [r for r in rows if r['kind'] == 'raw']
@@ -186,6 +205,28 @@ class DuetInputTests(unittest.TestCase):
             status = next(r for r in rows if r['kind'] == 'input_status')
             self.assertEqual(status['data']['A']['reason'], 'disconnected')
         inlet.close_stream.assert_called_once()
+
+    def test_lost_inlet_does_not_stop_peer_or_repeat_identical_error_records(self):
+        from types import SimpleNamespace
+        from unittest.mock import MagicMock
+        clock, a, b = Clock(), MagicMock(), MagicMock()
+        x, t = samples(.25)
+        a.pull_chunk.side_effect = RuntimeError('source lost')
+        b.pull_chunk.side_effect = [(x.tolist(), list(t+100+offset)) for offset in (0, .25, .5)]
+        connections = {p: dict(inlet=i, metadata=dict(nominal_srate=250), clock_offset=0)
+                       for p, i in [('A', a), ('B', b)]}
+        with tempfile.TemporaryDirectory() as tmp, patch('sys.stdout', new_callable=io.StringIO), \
+                patch('src.sdd.mapping_audition.keypress', return_value=None), \
+                patch('src.sdd.duet_acquisition.connect_inputs', return_value=connections):
+            args = SimpleNamespace(mode='live', duration=.75, confirm_live_hardware=True,
+                source_id_a='A', source_id_b='B', acquisition_output=Path(tmp)/'inputs', session=None)
+            states = run_acquisition(args, config(), clock=clock, sleep=clock.sleep)
+            self.assertEqual(states['B'].sample_count, 3*len(x))
+            rows = [json.loads(line) for line in (args.acquisition_output/'records.jsonl').read_text().splitlines()]
+            self.assertEqual(sum(r['kind'] == 'input_error' for r in rows), 1)
+            self.assertEqual(sum(r['kind'] == 'raw' for r in rows), 3)
+        a.close_stream.assert_called_once()
+        b.close_stream.assert_called_once()
 
 
 if __name__ == '__main__':

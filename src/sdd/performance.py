@@ -1,19 +1,21 @@
-"""Shared duet music engine; F1 fixed controls through the existing CLI.
+"""Shared duet music engine with fixed controls and energy-selection replay.
 
-Acquisition, calibration, probabilistic selection and blink events are later
-stages. The diagnostic score uses the same commands for live and NRT audio.
+The diagnostic score uses the same commands for real-time and NRT audio.
 """
 from dataclasses import dataclass, field
 import hashlib
 import json
 import math
+from numbers import Real
 from pathlib import Path
+import random
 import subprocess
 
 from .music_mapping import hz
 from .mapping_render import sc_atom
 
 ROOT = Path(__file__).resolve().parents[2]
+DEFAULT_SELECTION_BETA = 2.0
 
 
 def load_performance_config(path=ROOT/'config/performance.json'):
@@ -51,12 +53,37 @@ def load_performance_config(path=ROOT/'config/performance.json'):
     return c
 
 
+def energy_probabilities(energy, valid, beta):
+    """Masked softmax over six already participant-normalized EEG energies."""
+    if len(energy) != 6 or len(valid) != 6 or any(type(flag) is not bool for flag in valid):
+        raise ValueError('selection needs six EEG energies and six boolean validity flags')
+    if isinstance(beta, bool) or not isinstance(beta, Real) or not math.isfinite(beta) or beta <= 0:
+        raise ValueError('selection_beta must be finite and positive')
+    active = [float(value) for value, eligible in zip(energy, valid) if eligible
+              and isinstance(value, Real) and not isinstance(value, bool) and math.isfinite(value)]
+    if len(active) != sum(valid):
+        raise ValueError('valid EEG candidates need finite normalized energy')
+    if not active:
+        return [0.0] * 6
+    highest = max(active)
+    beta = float(beta)
+    weights = [0.0] * 6
+    for channel, (value, eligible) in enumerate(zip(energy, valid)):
+        if eligible:
+            value = float(value)
+            gap = value - highest
+            exponent = beta * gap if math.isfinite(gap) or beta >= 1 else beta * value - beta * highest
+            weights[channel] = math.exp(exponent)
+    total = math.fsum(weights)
+    return [weight / total for weight in weights]
+
+
 @dataclass
 class ParticipantState:
     participant: str
     input_status: str = 'unconnected'
     features: dict = field(default_factory=dict)
-    group: int = 0
+    group: int | None = 0
     note_position: int = 0
     speed: float = 1.25
     brightness: str = 'normal'
@@ -67,10 +94,15 @@ class ParticipantState:
 
 
 class PerformanceEngine:
-    """Independent music states. No jaw/colour/amplitude mapping in this engine."""
-    def __init__(self, config):
+    """Independent music states. Selection is requested separately from ticking notes."""
+    def __init__(self, config, *, selection_seed=None):
+        if selection_seed is not None and type(selection_seed) is not int:
+            raise ValueError('selection seed must be an integer')
         self.config = config
-        self.states = {r: ParticipantState(r) for r in ('A', 'B')}
+        self._selection_rng = {role: random.Random(f'{selection_seed}:{role}')
+                               for role in ('A', 'B')} if selection_seed is not None else {}
+        self.states = {role: ParticipantState(role, group=None if self._selection_rng else 0)
+                       for role in ('A', 'B')}
         self.states['B'].speed = 1/config['note_interval_seconds']
         self.last_time = -1.0
 
@@ -82,12 +114,16 @@ class PerformanceEngine:
 
     def voicing(self, role):
         state = self.states[role]
+        if state.group is None:
+            return []
         notes = self.config['groups_'+role][state.group]
         return notes if role == 'A' else [notes[state.note_position % len(notes)]]
 
     def emit_voicing(self, role, at):
         state, node = self.states[role], self.node(role)
         notes = self.voicing(role)
+        if not notes:
+            return []
         state.bank = 1-state.bank
         suffix = 'A' if state.bank == 0 else 'B'
         return [[at, ['n_setn', node, 'voiceFrequencies'+suffix, 6,
@@ -108,6 +144,24 @@ class PerformanceEngine:
         state.note_position = 0
         return self.emit_voicing(role, at) if role == 'A' else []
 
+    def select_group(self, role, *, energy, valid, at):
+        self.node(role)
+        if not self._selection_rng or not math.isfinite(at) or at < 0:
+            raise ValueError('selection needs a seed and a finite nonnegative time')
+        probabilities = energy_probabilities(energy, valid,
+            self.config.get('selection_beta', DEFAULT_SELECTION_BETA))
+        candidates = [group for group, weight in enumerate(probabilities) if weight > 0]
+        previous = self.states[role].group
+        selected = None
+        messages = []
+        if candidates:
+            selected = self._selection_rng[role].choices(candidates,
+                [probabilities[group] for group in candidates])[0]
+            messages = self.set_group(role, selected, at)
+        return messages, dict(t=at, participant_id=role, energy=list(energy), valid=list(valid),
+            probabilities=probabilities, previous_channel=None if previous is None else previous + 1,
+            selected_channel=None if selected is None else selected + 1)
+
     def set_brightness(self, role, endpoint, at):
         node = self.node(role)
         if endpoint not in ('normal', 'bright'):
@@ -123,7 +177,7 @@ class PerformanceEngine:
         state = self.states['B']
         if not 0 < state.speed <= 5:
             raise ValueError('B note speed must stay within 0..5 notes/second')
-        if at + 1e-9 < state.next_note:
+        if state.group is None or at + 1e-9 < state.next_note:
             return []
         # No catch-up burst after a host stall.
         result = self.emit_voicing('B', at)
@@ -133,15 +187,36 @@ class PerformanceEngine:
 
 
 def diagnostic_score(config, parts='duet'):
-    """24s: A solo, B solo, duet; fixed chords + spectral endpoint comparison.
+    """24s: A solo, B solo, duet; fixed chords + spectral endpoint comparison."""
+    return _diagnostic_score(config, parts)[0]
 
-    This is labelled synthetic control input, not fabricated EEG or calibration.
-    """
-    engine = PerformanceEngine(config)
+
+def _diagnostic_score(config, parts, fixture=None):
+    engine = PerformanceEngine(config, selection_seed=fixture['seed'] if fixture is not None else None)
+    selections = []
+
+    def choose(role, checkpoint, at, fixed_group):
+        if fixture is None:
+            if role == 'A' and checkpoint == 'initial':
+                return engine.emit_voicing(role, at)
+            return engine.set_group(role, fixed_group, at)
+        try:
+            frame = fixture['checkpoints'][role][checkpoint]
+            energy, valid = frame['energy'], frame['valid']
+        except (KeyError, TypeError):
+            raise ValueError(f'missing energy or validity at {role}/{checkpoint}') from None
+        if not isinstance(energy, list) or not isinstance(valid, list):
+            raise ValueError(f'energy and validity must be arrays at {role}/{checkpoint}')
+        messages, decision = engine.select_group(role, energy=energy, valid=valid, at=at)
+        selections.append(decision)
+        return messages
+
+    initial = choose('A', 'initial', .03, 0) + choose('B', 'initial', .04, 0)
     score = []
     for role in ('A', 'B'):
         score.append([0.01, ['s_new', 'performanceField'+role, engine.node(role), 0, 0,
-            'musicEnabled', 1, 'transportAlive', 1, 'masterEnergy', config['master_energy'],
+            'musicEnabled', 1, 'transportAlive', int(engine.states[role].group is not None),
+            'masterEnergy', config['master_energy'],
             'noteMode', int(role == 'B'), 'attack', 2.0 if role == 'A' else .05,
             'noteAttack', config['note_attack_seconds'], 'noteRelease', config['note_release_seconds'],
             'cutoffHz', config['roles'][role]['cutoff_hz'],
@@ -152,18 +227,21 @@ def diagnostic_score(config, parts='duet'):
             'outputTrim', config['output_trim'], 'reverbMix', config['roles'][role]['reverb_mix'],
             'reverbTime', config['roles'][role]['reverb_seconds']]])
         score += engine.set_brightness(role, 'normal', .02)
-    score += engine.emit_voicing('A', .03)
+    score += initial
+    switches = {40: ('A', 2), 120: ('B', 3)}
     for step in range(240):
         t = round(.04 + step*.1, 5)
-        # Solo sections use post-spectrum gain, never sensor mapping.
-        if step in (0, 80, 160):
-            for role in ('A', 'B'):
-                audible = (parts in ('duet', role)) and (step == 160 or role == ('A' if step == 0 else 'B'))
-                score.append([t, ['n_set', engine.node(role), 'transportAlive', int(audible)]])
-        if step == 40:
-            score += engine.set_group('A', 2, t)
-        if step == 120:
-            score += engine.set_group('B', 3, t)
+        update_mix = ('A', 'B') if step in (0, 80, 160) else ()
+        if step in switches:
+            role, fixed_group = switches[step]
+            waiting = engine.states[role].group is None
+            score += choose(role, 'switch', t, fixed_group)
+            if waiting and engine.states[role].group is not None:
+                update_mix += (role,)
+        for role in update_mix:
+            audible = (engine.states[role].group is not None and parts in ('duet', role)
+                       and (step >= 160 or role == ('A' if step < 80 else 'B')))
+            score.append([t, ['n_set', engine.node(role), 'transportAlive', int(audible)]])
         if step in (180, 210):
             for role in ('A', 'B'):
                 score += engine.set_brightness(role, 'bright' if step == 180 else 'normal', t)
@@ -171,7 +249,20 @@ def diagnostic_score(config, parts='duet'):
     for role in ('A', 'B'):
         score.append([24.1, ['n_set', engine.node(role), 'gate', 0]])
     score.append([48.0, ['c_set', 0, 0]])
-    return sorted(score, key=lambda row: row[0])
+    return sorted(score, key=lambda row: row[0]), selections
+
+
+def selection_replay(config, parts, fixture):
+    if not isinstance(fixture, dict) or fixture.get('kind') != 'performance_selection_fixture':
+        raise ValueError('performance replay requires a synthetic performance_selection_fixture JSON')
+    if type(fixture.get('seed')) is not int:
+        raise ValueError('selection fixture seed must be an integer')
+    fixed_config = {**config, 'brightness_bright': config['brightness_normal'],
+                    'selection_beta': config.get('selection_beta', DEFAULT_SELECTION_BETA)}
+    score, selections = _diagnostic_score(fixed_config, parts, fixture)
+    return dict(source='synthetic normalized EEG energies; no raw EEG or calibration',
+        config=fixed_config, parts=parts, fixture=fixture, seed=fixture['seed'], selections=selections,
+        score=score, score_before=diagnostic_score(fixed_config, parts))
 
 
 def sc_setup(config, core):
@@ -190,18 +281,22 @@ def run_performance(args):
     if args.compare_core:
         raise ValueError('winter engine requires full-version audio comparison, not a legacy core swap')
     c = load_performance_config(args.performance_config)
-    score = diagnostic_score(c, args.parts)
+    if args.mode == 'replay':
+        trace = selection_replay(c, args.parts, json.loads(args.session.read_text(encoding='utf-8-sig')))
+    else:
+        trace = dict(source='fixed synthetic music controls; no EEG', config=c,
+                     parts=args.parts, score=diagnostic_score(c, args.parts))
+    trace_json = json.dumps(trace, indent=2, allow_nan=False)
     output = Path(args.performance_output).resolve()
     output.mkdir(parents=True, exist_ok=True)
-    (output/'input.json').write_text(json.dumps(dict(source='fixed synthetic music controls; no EEG',
-        config=c, parts=args.parts, score=score), indent=2), encoding='utf-8')
+    (output/'input.json').write_text(trace_json, encoding='utf-8')
     current = ROOT/'sound/eeg_harmonic_field_v2_core.scd'
-    jobs = [('after', current)]
-    if args.compare_core:
-        jobs.insert(0, ('before', Path(args.compare_core).resolve()))
+    jobs = [('after', trace['score'])]
+    if args.render_performance and 'score_before' in trace:
+        jobs.insert(0, ('before', trace['score_before']))
     manifest = {}
-    for name, core in jobs:
-        setup = sc_setup(c, core)
+    for name, score in jobs:
+        setup = sc_setup(trace['config'], current)
         wav = output/(name+'.wav')
         header = '(\nvar root, library, config, preset, definition, score, options, defDirectory;\n'
         header += 'root = '+sc_atom(str(ROOT))+';\ndefDirectory = '+sc_atom(str(output))+';\n'+setup
@@ -241,17 +336,20 @@ s.waitForBoot({ Routine({
         log_text = (output/(name+'.log')).read_text(encoding='utf-8', errors='replace')
         if result.returncode or any(v in log_text for v in ('ERROR:', 'FAILURE IN SERVER')) or 'PERFORMANCE_COMPLETE' not in log_text:
             raise RuntimeError('performance failed; inspect '+str(output/(name+'.log')))
-        manifest[name] = dict(core_sha256=hashlib.sha256(core.read_bytes()).hexdigest(),
+        manifest[name] = dict(core_sha256=hashlib.sha256(current.read_bytes()).hexdigest(),
             winter_sha256=hashlib.sha256((ROOT/'sound/performance_winter.scd').read_bytes()).hexdigest(),
             score_sha256=hashlib.sha256(json.dumps(score).encode()).hexdigest(),
             human_listening='pending')
         if args.render_performance:
-            manifest[name].update(check_audio(wav))
+            expect_signal = name == 'before' or 'selections' not in trace or any(
+                row['selected_channel'] is not None and args.parts in ('duet', row['participant_id'])
+                for row in trace['selections'])
+            manifest[name].update(check_audio(wav, expect_signal=expect_signal))
     (output/'manifest.json').write_text(json.dumps(manifest, indent=2), encoding='utf-8')
     print('PERFORMANCE_COMPLETE '+str(output))
 
 
-def check_audio(path):
+def check_audio(path, *, expect_signal=True):
     import numpy as np
     from scipy.io import wavfile
     rate, audio = wavfile.read(path)
@@ -259,7 +357,8 @@ def check_audio(path):
     peak = float(abs(audio).max())
     tail = float(abs(audio[-int(rate*.3):]).max())
     rms = float(np.sqrt(np.mean(audio[int(rate):int(24*rate)]**2)))
-    if not np.isfinite(audio).all() or peak >= .85 or rms < 1e-5 or tail > 1e-4:
+    wrong_level = rms < 1e-5 if expect_signal else peak > 1e-4
+    if not np.isfinite(audio).all() or peak >= .85 or wrong_level or tail > 1e-4:
         raise RuntimeError(f'audio check failed: peak={peak}, rms={rms}, tail={tail}')
     return dict(sample_rate=rate, channels=audio.shape[1], peak=peak,
-                rms_dbfs=20*math.log10(rms), tail_peak=tail, finite=True)
+                rms_dbfs=20*math.log10(rms) if rms else None, tail_peak=tail, finite=True)
