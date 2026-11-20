@@ -295,8 +295,9 @@ def connect_live(args):
         if any(u.lower() != 'unknown' and _unit(u) != 'uV' for u in metadata.channel_units):
             raise ValueError('live metadata units conflict with confirmed uV configuration')
         correction = inlet.time_correction(timeout=2)
-    except Exception:
-        inlet.close_stream()
+    except BaseException:
+        # Release the inlet through pylsl even if initialization is interrupted.
+        del inlet
         raise
     return inlet, metadata, rate, correction
 
@@ -685,8 +686,8 @@ def run(args, config):
                 print('ALPHA CHECK 校准未完成，三轮睁眼/闭眼检查尚未开始。', flush=True)
             voice.say('\u7ed3\u675f, \u68c0\u67e5\u5b8c\u6210' if alpha_check.complete else '\u7ed3\u675f, \u68c0\u67e5\u672a\u5b8c\u6210')
         runtime.stop('stopped')
-        if inlet:
-            inlet.close_stream()
+        # Explicit close_stream() can report a transmission error on exit.
+        inlet = None
         if recorder:
             save_alpha_check_summary()
             recorder.close()

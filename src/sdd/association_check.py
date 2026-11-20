@@ -572,9 +572,8 @@ def run_association(args, sound_config):
         inlet, metadata, rate, correction = connect_live(args)
     try:
         processor = AssociationProcessor(config, rate)
-    except Exception:
-        if inlet:
-            inlet.close_stream()
+    except BaseException:
+        del inlet
         raise
     sid = 'association-'+uuid.uuid4().hex[:12]
     origin = time.monotonic()

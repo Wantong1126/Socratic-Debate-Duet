@@ -142,17 +142,17 @@ def connect_inputs(bindings, *, clock=time.monotonic):
             # by stock GUI publishers. Keep the exact resolved outlet instead
             # of risking recovery onto the other person's publisher. A rebuilt
             # outlet requires an explicit fresh run and fresh clock correction.
-            inlet = lsl.StreamInlet(info, max_buflen=10, recover=False)
-            connections[p] = dict(inlet=inlet, metadata=asdict(metadata),
-                                  automatic_outlet_recovery=False)
-            correction = float(inlet.time_correction(timeout=2))
+            connection = dict(inlet=lsl.StreamInlet(info, max_buflen=10, recover=False),
+                              metadata=asdict(metadata), automatic_outlet_recovery=False)
+            connections[p] = connection
+            correction = float(connection['inlet'].time_correction(timeout=2))
             offset = clock()-local_clock()+correction
             if not np.isfinite(offset):
                 raise ValueError('invalid inlet clock correction')
-            connections[p].update(clock_offset=offset, lsl_correction=correction)
+            connection.update(clock_offset=offset, lsl_correction=correction)
     except BaseException:
-        for c in connections.values():
-            c['inlet'].close_stream()
+        for connection in connections.values():
+            del connection['inlet']
         raise
     return connections
 
@@ -296,6 +296,10 @@ def run_acquisition(args, config, *, clock=time.monotonic, sleep=time.sleep):
     except KeyboardInterrupt:
         pass
     finally:
-        for c in connections.values():
-            c['inlet'].close_stream()
+        # Destroy the inlets through pylsl. An explicit close_stream() can
+        # log a transmission error even while the outlets are still sending.
+        for connection in connections.values():
+            del connection['inlet']
+    if connections:
+        print('ACQUISITION STOP; LSL inlets released.', flush=True)
     return states

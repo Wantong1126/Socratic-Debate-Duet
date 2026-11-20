@@ -5,6 +5,7 @@ from pathlib import Path
 import tempfile
 import tomllib
 import unittest
+import weakref
 from unittest.mock import patch
 
 import numpy as np
@@ -78,7 +79,7 @@ class DuetInputTests(unittest.TestCase):
             inlet.return_value.time_correction.return_value = .2
             with self.assertRaisesRegex(ValueError, 'units conflict'):
                 connect_inputs({'A': 'board-A', 'B': 'board-B'})
-            inlet.return_value.close_stream.assert_called_once()
+            inlet.return_value.close_stream.assert_not_called()
 
     def test_separate_inlet_clock_maps_and_failure_cleanup(self):
         from src import window_engine as lsl
@@ -94,14 +95,26 @@ class DuetInputTests(unittest.TestCase):
         self.assertAlmostEqual(connections['A']['clock_offset'], 10.1)
         self.assertAlmostEqual(connections['B']['clock_offset'], 9.8)
         self.assertEqual(connections['A']['metadata']['source_id'], 'board-A')
-        inlets[1].time_correction.side_effect = RuntimeError('lost')
+        inlet_refs = []
+
+        class StartupInlet:
+            def __init__(self, stream, **_):
+                self.source_id = stream.source_id()
+                inlet_refs.append(weakref.ref(self))
+
+            def time_correction(self, **_):
+                if self.source_id == 'board-B':
+                    raise RuntimeError('lost')
+                return .1
+
         with patch.object(lsl, 'list_openbci_lsl', return_value=[a, b]), \
-                patch.object(lsl, 'StreamInlet', side_effect=inlets), \
+                patch.object(lsl, 'StreamInlet', side_effect=StartupInlet), \
                 patch('pylsl.local_clock', return_value=90):
             with self.assertRaisesRegex(RuntimeError, 'lost'):
                 connect_inputs({'A': 'board-A', 'B': 'board-B'})
-        for inlet in inlets:
-            inlet.close_stream.assert_called_once()
+        self.assertEqual(len(inlet_refs), 2)
+        for ref in inlet_refs:
+            self.assertIsNone(ref())
 
     def test_stock_gui_shared_source_id_selects_by_name_and_disables_ambiguous_recovery(self):
         from src import window_engine as lsl
@@ -125,18 +138,20 @@ class DuetInputTests(unittest.TestCase):
         x, t = samples()
 
         class Inlet:
-            def __init__(self, scale): self.index, self.scale, self.closed = 0, scale, False
+            def __init__(self, scale): self.index, self.scale = 0, scale
             def pull_chunk(self, **_):
                 begin, end = self.index, min(self.index+125, len(t))
                 self.index = end
                 # Deliberately different original clock domains on the boards.
                 return (x[begin:end]*self.scale).tolist(), (t[begin:end]+10*self.scale).tolist()
-            def close_stream(self): self.closed = True
 
-        inlets = {p: Inlet(scale) for p, scale in [('A', 1), ('B', 3)]}
+        scales = {'A': 1, 'B': 3}
+        inlets = {p: Inlet(scale) for p, scale in scales.items()}
+        inlet_refs = [weakref.ref(inlet) for inlet in inlets.values()]
         connections = {p: dict(inlet=i, metadata=dict(nominal_srate=250, source_id=p),
                               clock_offset=100-10*i.scale, lsl_correction=0)
                        for p, i in inlets.items()}
+        del inlets
         live_result, replay_result = {}, {}
         with tempfile.TemporaryDirectory() as tmp, patch('sys.stdout', new_callable=io.StringIO), \
                 patch('src.sdd.mapping_audition.keypress', return_value=None):
@@ -150,13 +165,14 @@ class DuetInputTests(unittest.TestCase):
                       '--acquisition-output', str(live)])
             self.assertEqual(connect.call_args.args[0], {'A': {'stream_name': 'participant_A'},
                                                         'B': {'stream_name': 'participant_B'}})
-            for inlet in inlets.values(): self.assertTrue(inlet.closed)
+            for ref in inlet_refs:
+                self.assertIsNone(ref())
             rows = [json.loads(line) for line in (live/'records.jsonl').read_text().splitlines()]
             raw = [r for r in rows if r['kind'] == 'raw']
             self.assertEqual({r['data']['participant_id'] for r in raw}, {'A', 'B'})
             for p in ('A', 'B'):
                 restored = [sample for r in raw if r['data']['participant_id'] == p for sample in r['data']['samples']]
-                np.testing.assert_equal(restored, x*inlets[p].scale)
+                np.testing.assert_equal(restored, x*scales[p])
             replay_clock = Clock()
             def replay_run(args, _):
                 replay_result.update(run_acquisition(args, c, clock=replay_clock, sleep=replay_clock.sleep))
@@ -166,7 +182,6 @@ class DuetInputTests(unittest.TestCase):
             for p in ('A', 'B'):
                 self.assertEqual(live_result[p].latest, replay_result[p].latest)
                 self.assertEqual(live_result[p].sample_count, len(t))
-            # Q/normal completion closes every inlet; no receiver was launched.
 
     def test_single_participant_does_not_require_peer_and_nonfinite_clock_is_rejected(self):
         p = ParticipantInput('B', config(), 250)
@@ -205,7 +220,7 @@ class DuetInputTests(unittest.TestCase):
             self.assertIsNone(raw['data']['samples'][0][6])
             status = next(r for r in rows if r['kind'] == 'input_status')
             self.assertEqual(status['data']['A']['reason'], 'disconnected')
-        inlet.close_stream.assert_called_once()
+        inlet.close_stream.assert_not_called()
 
     def test_lost_inlet_does_not_stop_peer_or_repeat_identical_error_records(self):
         from types import SimpleNamespace
@@ -226,8 +241,8 @@ class DuetInputTests(unittest.TestCase):
             rows = [json.loads(line) for line in (args.acquisition_output/'records.jsonl').read_text().splitlines()]
             self.assertEqual(sum(r['kind'] == 'input_error' for r in rows), 1)
             self.assertEqual(sum(r['kind'] == 'raw' for r in rows), 3)
-        a.close_stream.assert_called_once()
-        b.close_stream.assert_called_once()
+        a.close_stream.assert_not_called()
+        b.close_stream.assert_not_called()
 
     def test_cli_eye_protocol_persists_only_selected_participant_and_traceable_windows(self):
         from unittest.mock import MagicMock

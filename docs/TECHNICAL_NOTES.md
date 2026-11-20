@@ -73,7 +73,11 @@ blink/jaw 在 live、manual、replay 都只显示终端提示，记录 voice_sta
 
 重放支持 `--start` / `--duration`，以第一条 raw 样本为时间零点；始终先用完整记录重算滤波与校准，再截取有效阶段。`PLAYHEAD raw=...s` 显示原始时间轴，`BLINK raw=...s` 标出本次重放实际发送的事件。重放生成音乐，不是播放当时声卡录音；原有语音不会混入。
 
-2026-11-01 本机 liblsl 1.17.7 合成流排查发现：发送端持续正常时，接收端主动 `close_stream()` 也能产生 `Stream transmission broke off (Input stream error.); re-connecting...`。程序现在释放 inlet 对象，由 pylsl 析构器清理；同样的合成流实测不会打印这条关闭时误报。退出前打印 `ACQUISITION STOP` 和实际协议原因。`blink_live_retry01` 有约 69.545 秒、17340 个 raw 样本，7 次有效候选均被声音接收器接受；四轮提示完成，最终对照段录到约 13.424 秒时遇到 147 ms 时间戳间隔而停止。`jaw_live` 在正式验证时出现 120 ms 包间空档，旧程序立即退出；新策略遇到类似短空档会暂停声音并等待恢复。旧录音状态保留 INCOMPLETE，有效部分可试听。GUI 与 Python 的记录 hostname 相同，本机存在 Tailscale 虚拟网卡；VPN 是否导致这些时间戳间隔尚未证实。
+2026-11-01 用本机 liblsl 1.17.7 复现了退出误报。采集端主动调用 `close_stream()` 取消正在进行的读取时，库仍可能打印 `Stream transmission broke off (Input stream error.); re-connecting...`，即使发送端一直在送数据。当时修复了关联检查的正常退出，并用 `ACQUISITION STOP` 输出实际结束原因。
+
+2026-11-20 在双人静音采集入口复现并修复了同一个问题，也补齐了旧单人入口和初始化失败时的清理。采集结束时让 pylsl 释放接收端对象。本机双路合成 LSL 实测显示，两路持续发送时，采集程序正常退出并显示 `ACQUISITION STOP`。暂停 A 时会记录样本过期，恢复发送后能继续收样。移除 A 的 LSL 发送端会记录一次 A 的 `LostError`，B 继续收样。
+
+`blink_live_retry01` 有约 69.545 秒、17340 个 raw 样本，7 次有效候选均被声音接收器接受。四轮提示完成，最终对照段录到约 13.424 秒时遇到 147 ms 时间戳间隔而停止。`jaw_live` 在正式验证时出现 120 ms 包间空档，旧程序立即退出。新策略遇到类似短空档会暂停声音并等待恢复。旧录音状态保留 INCOMPLETE，有效部分可试听。GUI 与 Python 的记录 hostname 相同，本机存在 Tailscale 虚拟网卡。VPN 是否导致这些时间戳间隔尚未证实。
 
 ## 那些“测试”和“脚本”究竟是什么
 
