@@ -57,9 +57,11 @@
 
 ### F2 — 双人采集、校准与阶段
 
-状态：第一项「独立双路采集与记录」已实现，软件验收通过；三轮手动校准与阶段仍待实现。实际双板接入待验证。详见 [F2 分项验收与命令](F2_ACCEPTANCE.md)。
+状态：独立双路采集与重放已验证；USB 断开不影响另一路，插回恢复失败暂缓。三轮手动校准及样本检查通过合成测试，待真人验收；EMG 校准和演出阶段仍待实现。详见 [F2 分项验收与命令](F2_ACCEPTANCE.md)。
 
-2026-11-18：现有入口 `--performance --acquire-only --mode live/replay` 使用 `duet_acquisition.py`，按 source_id 显式绑定 A/B；复用 `window_engine` 发现/选择、`ControlSession` 因果处理及 `SessionRecorder` / `ReplaySource`。保存独立时钟映射、原始八列、参与者身份与质量；单人可独立检查。此项静音，不把 legacy 自动归一化当作三轮校准，也不接入 F3–F6。下一项按原顺序为文本三轮手动校准与可追溯样本检查。
+2026-11-18：静音入口 `--performance --acquire-only --mode live/replay` 使用 `duet_acquisition.py`，复用 `window_engine` 发现/选择、`ControlSession` 因果处理及 `SessionRecorder` / `ReplaySource`。保存独立时钟映射、原始八列、参与者身份与质量；单人可独立检查。三轮手动睁闭眼校准记录阶段和有效样本范围，并用当次信号计算 energy 基线和 alpha 统计。F3–F6 仍待接入。
+
+官方 GUI 的 source_id 可相同，可用 `--stream-name-a/b` 指定 A/B，并可与 source_id 联合筛选。诊断模式固定到已解析的 outlet；上游重建 outlet 后需重新运行采集命令。GUI 暂停/恢复已实测。拔掉 A 的 USB dongle 时 B 继续收样，A 插回后手动恢复失败。详见 F2 分项说明。
 
 对应：IN-01/02/03、ST-01/02/03/04、CAL-01/02、RT-01/02。
 
@@ -181,7 +183,7 @@
 | --- | --- | --- |
 | F0 需求与方案 | 完成 | 本文与 REQUIREMENTS.md；已纳入本轮最新回复 |
 | F1 双声部基础 | 实现/软件与音频验证通过，待试听 | performance.py、performance.json、现有核心；[验收与命令](F1_ACCEPTANCE.md) |
-| F2 双人采集/校准/阶段 | 采集分项软件通过；校准/阶段待实现；双板待验证 | duet_acquisition.py；[验收与命令](F2_ACCEPTANCE.md) |
+| F2 双人采集/校准/阶段 | 双路采集/重放通过；USB 插回恢复暂缓；三轮标注和样本检查通过合成测试，真人及阶段接入待做 | duet_acquisition.py、duet_calibration.py；[验收与命令](F2_ACCEPTANCE.md) |
 | F3 概率与时钟 | 待实现 | 无 |
 | F4 alpha 两态 | 待实现 | 无 |
 | F5 音高事件 | 待实现 | 无 |

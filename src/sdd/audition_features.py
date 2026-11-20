@@ -8,6 +8,17 @@ from src.eeg_control_session import ControlSession
 from .replay_source import RawSampleReplay
 
 
+def posterior_alpha_powers(window, rate, analysis):
+    segment = min(len(window), int(round(rate)))
+    frequencies, psd = welch(window[:, 4:6], fs=rate, nperseg=segment,
+                             noverlap=segment // 2, axis=0)
+    band = ((frequencies >= analysis.get('posterior_alpha_low_hz', 8.0)) &
+            (frequencies <= analysis.get('posterior_alpha_high_hz', 13.0)))
+    if np.count_nonzero(band) < 2:
+        return float('nan'), float('nan')
+    return tuple(float(value) for value in np.trapezoid(psd[band], frequencies[band], axis=0))
+
+
 class EnergyProcessor:
     """One causal feature path for F3 energy or posterior P3/P4 alpha."""
     INPUTS = ('f3_energy', 'posterior_alpha')
@@ -42,13 +53,7 @@ class EnergyProcessor:
     def _posterior_alpha(self, frame, at):
         a = self.config['analysis']
         window = np.asarray(self.session.feature_buffer, dtype=float)
-        def power(index):
-            segment = min(len(window), int(round(self.sample_rate)))
-            freqs, psd = welch(window[:, index], fs=self.sample_rate, nperseg=segment,
-                               noverlap=segment // 2)
-            mask = (freqs >= a.get('posterior_alpha_low_hz', 8.0)) & (freqs <= a.get('posterior_alpha_high_hz', 13.0))
-            return float(np.trapezoid(psd[mask], freqs[mask])) if np.count_nonzero(mask) > 1 else float('nan')
-        p3, p4 = power(4), power(5)
+        p3, p4 = posterior_alpha_powers(window, self.sample_rate, a)
         q_p3, q_p4 = frame.quality_warnings['P3'], frame.quality_warnings['P4']
         quality_ok = not q_p3 and not q_p4 and np.isfinite(p3) and np.isfinite(p4)
         raw = (p3 + p4) / 2 if quality_ok else float('nan')

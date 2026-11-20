@@ -1,8 +1,8 @@
 # Socratic Debate Duet（SDD）
 
-F2 的双路采集分项已接入现有入口：`python -m src.sdd.mapping_audition --performance --acquire-only --mode live --source-id-a "实际A源ID" --source-id-b "实际B源ID" --confirm-live-hardware`。这是静音输入检查，持续保存 A/B 原始数据；三轮校准与阶段尚未实现。命令、重放和验收边界见 [F2 分项验收](docs/F2_ACCEPTANCE.md)。
+F2 可用 `python -m src.sdd.mapping_audition --performance --acquire-only --mode live --stream-name-a "participant_A" --stream-name-b "participant_B" --confirm-live-hardware` 静音检查双路输入并保存 A/B 原始数据。请用两个板实际发布的流名称。单人三轮睁闭眼校准已通过合成测试，待真人验证。命令、重放和验收边界见 [F2 分项验收](docs/F2_ACCEPTANCE.md)。
 
-双人演奏的新需求已整理为 [需求基准](docs/REQUIREMENTS.md) 和 [实现清单](docs/IMPLEMENTATION_PLAN.md)。F1 双声部音乐基础已接入现有入口，当前使用固定控制输入验收；双人采集与后续映射尚未完成。下面的单人流程仍可运行。
+双人演奏的新需求已整理为 [需求基准](docs/REQUIREMENTS.md) 和 [实现清单](docs/IMPLEMENTATION_PLAN.md)。F1 双声部音乐基础已接入现有入口，当前使用固定控制输入验收。后续会把两路 EEG 及其音乐映射接入演出。下面的单人流程仍可运行。
 
 F1 实时验收：`python -m src.sdd.mapping_audition --performance --mode manual`。离线导出加 `--render-performance`；具体前后对照、试听秒数和验证边界见 [F1 验收说明](docs/F1_ACCEPTANCE.md)。
 

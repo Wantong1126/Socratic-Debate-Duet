@@ -730,8 +730,11 @@ def main(argv=None):
     parser.add_argument('--render-all', action='store_true')
     parser.add_argument('--performance', action='store_true', help='F1 duet engine with fixed diagnostic controls')
     parser.add_argument('--acquire-only', action='store_true', help='F2 silent participant input/recording check in the performance system')
+    parser.add_argument('--calibrate-participant', choices=('A', 'B'), help='text-only three-round live eye calibration for one participant')
     parser.add_argument('--source-id-a', help='explicit participant A LSL source_id')
     parser.add_argument('--source-id-b', help='explicit participant B LSL source_id')
+    parser.add_argument('--stream-name-a', help='participant A LSL stream name (can disambiguate shared GUI source_id)')
+    parser.add_argument('--stream-name-b', help='participant B LSL stream name (can disambiguate shared GUI source_id)')
     parser.add_argument('--acquisition-output', type=Path, help='new directory for duet raw and input status records')
     parser.add_argument('--render-performance', action='store_true', help='NRT rendering of the same duet engine')
     parser.add_argument('--performance-config', type=Path, default=ROOT/'config/performance.json')
@@ -748,10 +751,12 @@ def main(argv=None):
     parser.add_argument('--check-seconds', type=float, help='per-check manual demonstration duration (default 24s)')
     parser.add_argument('--montage', type=Path, help='confirmed actual live enabled channels/electrode positions/reference/bias JSON')
     args = parser.parse_args(argv)
+    if args.calibrate_participant and (not args.acquire_only or args.mode != 'live'):
+        parser.error('--calibrate-participant requires --performance --acquire-only --mode live')
     if args.acquire_only:
         if not args.performance or args.association_check or args.render_performance or args.compare_core or args.actions or args.render_all or args.invitation or args.inspect:
             parser.error('--acquire-only requires --performance and cannot combine with music diagnostics')
-        if args.mode == 'replay' and (args.source_id_a or args.source_id_b):
+        if args.mode == 'replay' and (args.source_id_a or args.source_id_b or args.stream_name_a or args.stream_name_b):
             parser.error('replay uses recorded participant bindings, not live source IDs')
         from .duet_acquisition import run_acquisition
         try:
@@ -759,8 +764,8 @@ def main(argv=None):
         except (ValueError, RuntimeError) as exc:
             parser.error(str(exc))
         return
-    if args.source_id_a or args.source_id_b or args.acquisition_output:
-        parser.error('participant source IDs and --acquisition-output require --acquire-only')
+    if args.source_id_a or args.source_id_b or args.stream_name_a or args.stream_name_b or args.acquisition_output:
+        parser.error('participant stream selectors and --acquisition-output require --acquire-only')
     if args.performance:
         if args.mode != 'manual' or args.association_check or args.render_all or args.invitation or args.session or args.actions:
             parser.error('F1 --performance requires --mode manual and fixed controls; acquisition arrives in F2')
