@@ -201,7 +201,7 @@ B tremble 初始时长应短于最短普通逐音间隔，或通过明确事件�
 - 当前是单人 audition/association 路径，不是完成的双人演出系统。
 - brightness 当前连续跟随 alpha；睁/闭眼提示是标签，不是检测状态。
 - 当前 blink 音乐结果是响度下凹/回弹；不是 A 整组排列往返或 B 下行邻音返回。
-- 当前 jaw 控制 colour；必须改为本需求的 speed-only，不能顺带保留 colour 或 amplitude 映射。
+- CH8 现已接到 performance 的 speed-only；旧 jaw→colour 入口已被取代。真实 EEG 竞争与整场流程的接入仍待验证。
 - 当前 association 路径保持固定和弦，没有本需求的通道概率竞争。
 - Synth 内部两个 A/B bank 用于同一乐器换弦淡化，不是两位参与者。
 - 现有 B 高频音区和逐音调度未实现；旧 40–500 Hz 范围及 1.35 秒换弦淡化不能直接作为 B 的逐音参数。

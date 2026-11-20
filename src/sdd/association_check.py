@@ -26,7 +26,7 @@ from .session_types import FrameEnvelope
 
 ROOT = Path(__file__).resolve().parents[2]
 ROLES = ['F3', 'F4', 'C3', 'C4', 'P3', 'P4', 'vertical_EOG', 'jaw_EMG']
-OWNERS = {'alpha': 'brightness', 'blink': 'short loudness envelope', 'jaw': 'sound colour'}
+OWNERS = {'alpha': 'brightness', 'blink': 'short loudness envelope', 'jaw': 'speed'}
 
 
 def safe_json(value):
@@ -88,7 +88,9 @@ def load_processing(path):
 
 
 def selected_checks(choice, config):
-    return config['association']['order'] if choice == 'all' else [choice]
+    if choice == 'all':
+        raise ValueError('run alpha/blink individually; jaw now uses --association-check jaw --parts A/B in the performance engine')
+    return [choice]
 
 
 def phase_plan(check, config, manual=False, seconds=None):
@@ -122,7 +124,7 @@ def prompt_text(check, phase):
     if phase == 'manual_demonstration':
         instruction = {'alpha': '手动试听明亮度，低、中、高、低。',
             'blink': '手动试听短暂响度起伏；不是眨眼检测。',
-            'jaw': '手动试听声音色彩，低、中、高、低。'}[check]
+            'jaw': '手动试听咬肌速度，放松、活动、放松。'}[check]
         return prefix+instruction+'Manual sound demonstration; no physiological evidence.'
     if check == 'alpha':
         if phase.startswith('calibration'):
@@ -153,7 +155,7 @@ def prompt_text(check, phase):
 
 def voice_text(check, text):
     label = {'alpha': '后部alpha，连续明亮度', 'blink': '眨眼候选，短暂响度起伏',
-             'jaw': '咬肌活动，声音色彩'}[check]
+             'jaw': '咬肌活动，速度'}[check]
     return label+'。'+text.split('. ', 1)[-1]
 
 
@@ -490,6 +492,8 @@ class SoundTransport:
             self.check, self.mapping = None, None
 
     def update(self, check, amount, sample_at, now, sample_t):
+        if check == 'jaw':
+            raise ValueError('jaw speed uses the performance engine')
         if self.process.poll() is not None:
             raise RuntimeError('SuperCollider exited during association check')
         if self.check != check:

@@ -14,14 +14,14 @@ F1 实时验收：`python -m src.sdd.mapping_audition --performance --mode manua
 | --- | --- | --- |
 | CH5/CH6 的 P3/P4 alpha | 连续明亮度 | 已有真人录音；对比度认可，持续最亮仍刺耳 |
 | CH7 垂直 EOG 的眨眼候选 | 一次短暂响度下凹、回弹 | 代码已接通，真人候选可靠性待检验 |
-| CH8 咬肌强度 | 连续 sound colour | 放松/轻咬合校准已实现，真人与朗读反馈待验收 |
+| CH8 咬肌强度 | A 选弦速率 / B 逐音速率 | 复用个人校准；手动、真实 raw 重算和实时入口已接通，真人待验 |
 
-`all` 按顺序检查三项。没有实现三路同时有效调制；当前 colour 到簧管/玻璃端会盖掉 brightness。
+alpha/blink 分别检查；jaw 使用 performance 引擎。完整双人生理演出仍待集成。
 
 从项目根目录运行最短的试听：
 
 ```powershell
-python -m src.sdd.mapping_audition --mode manual --association-check all --check-output reports/sdd_v1/association_checks/manual_all
+python -m src.sdd.mapping_audition --performance --mode manual --association-check jaw --parts B
 ```
 
 每项 24 秒。真人采集、无声检查和同份 raw 重放命令见操作指南。`--alpha-check-output` 命令保留。默认声音继续使用已认可的 brightness contrast 配置。

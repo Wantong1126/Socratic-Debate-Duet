@@ -10,6 +10,7 @@ from numbers import Real
 from pathlib import Path
 import random
 import subprocess
+import time
 
 from .music_mapping import hz
 from .mapping_render import sc_atom
@@ -42,14 +43,19 @@ def load_performance_config(path=ROOT/'config/performance.json'):
         if not math.isfinite(c[name]) or c[name] <= 0:
             raise ValueError('music times must be finite and positive')
     if c['note_attack_seconds'] > 1.2 or c['note_release_seconds'] > 5:
-        raise ValueError('winter envelope exceeds the 32-voice lifetime budget')
+        raise ValueError('winter envelope exceeds the 36-voice lifetime budget')
     if not math.isfinite(c['resonance_q']) or not .7 <= c['resonance_q'] <= 2:
         raise ValueError('resonance Q must stay within 0.7..2')
     for role in ('A', 'B'):
+        low, high = c['speed'][role]
+        if not all(math.isfinite(value) for value in (low, high)) or not 0 < low <= high <= (0.5 if role == 'A' else 5):
+            raise ValueError('speed rates exceed the voice lifetime budget')
         if not 500 <= c['roles'][role]['cutoff_hz'] <= 7500:
             raise ValueError('cutoff must stay within 500..7500 Hz')
     if not 0 < c['roles']['A']['attack_seconds'] <= 4 or not 0 < c['roles']['A']['release_seconds'] <= 6:
         raise ValueError('A envelope exceeds the six-chord pool budget')
+    if not math.isfinite(c['speed']['smoothing_seconds']) or c['speed']['smoothing_seconds'] <= 0:
+        raise ValueError('speed smoothing must be positive')
     return c
 
 
@@ -91,6 +97,88 @@ class ParticipantState:
     pending_target: dict = field(default_factory=dict)
     bank: int = 1
     next_note: float = 0.0
+
+
+@dataclass
+class RateClock:
+    rate: float
+    smoothing: float = .25
+    phase: float = 0.0
+    at: float | None = None
+
+    def tick(self, at, target):
+        if not math.isfinite(at) or (self.at is not None and at < self.at):
+            raise ValueError('clock must be finite and monotonic')
+        if not math.isfinite(target) or target <= 0:
+            raise ValueError('rate must be finite and positive')
+        if self.at is None:
+            self.at, self.rate = at, target
+            return True
+        elapsed = at-self.at
+        self.at = at
+        decay = math.exp(-elapsed/self.smoothing)
+        self.phase += target*elapsed + (self.rate-target)*self.smoothing*(1-decay)
+        self.rate = target + (self.rate-target)*decay
+        due = self.phase >= 1-1e-9
+        if due:
+            self.phase = self.phase % 1 if elapsed <= .5 else 0.0
+            if self.phase > 1-1e-9:
+                self.phase = 0.0
+        return due
+
+
+class PerformanceScheduler:
+    """Three independent clocks; input refresh never emits or resets a note."""
+    def __init__(self, config, seed=8):
+        self.engine = PerformanceEngine(config, selection_seed=seed)
+        self.clocks = {role: RateClock(config['speed'][role][0], config['speed']['smoothing_seconds'])
+                       for role in ('A', 'B')}
+        self.jaw = {'A': 0.0, 'B': 0.0}
+        self.inputs = {}
+        self.probability_at = {'A': -math.inf, 'B': -math.inf}
+        self.group_at = None
+        self.decisions = []
+        self.last_time = -math.inf
+
+    def update(self, role, energy, valid, jaw=None):
+        self.engine.node(role)
+        energy_probabilities(energy, valid, self.engine.config['selection_beta'])
+        if jaw is not None:
+            if not math.isfinite(jaw) or not 0 <= jaw <= 1:
+                raise ValueError('jaw must be calibrated into 0..1, or None for invalid input')
+            self.jaw[role] = jaw
+        self.inputs[role] = (list(energy), list(valid))
+
+    def advance(self, at):
+        if not math.isfinite(at) or at < self.last_time:
+            raise ValueError('music clock must be finite and monotonic')
+        self.last_time = at
+        messages = []
+        for role, clock in self.clocks.items():
+            if role not in self.inputs:
+                continue
+            state = self.engine.states[role]
+            if at-self.probability_at[role] >= .3-1e-9:
+                state.features['energy'], state.features['valid'] = self.inputs[role]
+                self.probability_at[role] = at
+            energy, valid = state.features['energy'], state.features['valid']
+            if not any(valid) and state.group is None:
+                continue
+            low, high = self.engine.config['speed'][role]
+            target = low+(high-low)*self.jaw[role]
+            due = clock.tick(at, target)
+            state.speed = clock.rate
+            select = due if role == 'A' else (self.group_at is None or at >= self.group_at-1e-9)
+            if select:
+                selected, decision = self.engine.select_group(role, energy=energy, valid=valid, at=at)
+                messages += selected
+                self.decisions.append(decision)
+                if role == 'B':
+                    self.group_at = at+5 if self.group_at is None or at-self.group_at > .5 else self.group_at+5
+            if role == 'B' and due and state.group is not None:
+                messages += self.engine.emit_voicing(role, at)
+                state.note_position += 1
+        return messages
 
 
 class PerformanceEngine:
@@ -276,16 +364,196 @@ thisProcess.interpreter.executeFile(root +/+ "sound/performance_winter.scd");
 '''
 
 
+def speed_score(config, rows, parts='duet', duration=24, fixed_jaw=None):
+    scheduler = PerformanceScheduler(config)
+    roles = ('A', 'B') if parts == 'duet' else (parts,)
+    score = [row for row in diagnostic_score(config) if row[0] <= .02 and row[1][2 if row[1][0] == 's_new' else 1] in
+             [scheduler.engine.node(role) for role in roles]]
+    index = 0
+    latest = None
+    trace = []
+    for step in range(round(duration*100)):
+        at = round(step/100, 5)
+        while index < len(rows) and rows[index]['t'] <= at+1e-9:
+            latest = rows[index]
+            index += 1
+        if latest is None:
+            continue
+        jaw = latest['amount'] if latest['valid'] and at-latest['t'] <= .5 else None
+        for role in roles:
+            scheduler.update(role, latest.get('energy', [0.0]*6), latest.get('eeg_valid', [True]*6),
+                             fixed_jaw if fixed_jaw is not None else jaw)
+        score += [[at+.04, message] for _, message in scheduler.advance(at)]
+        if step % 10 == 0:
+            trace.append(dict(t=at, jaw=jaw, speed={role: scheduler.engine.states[role].speed for role in roles}))
+    for role in roles:
+        score.append([duration+.1, ['n_set', scheduler.engine.node(role), 'gate', 0]])
+    score.append([duration+24, ['c_set', 0, 0]])
+    return sorted(score, key=lambda row: row[0]), scheduler.decisions, trace
+
+
+def speed_replay(args, config):
+    if args.mode == 'manual':
+        duration = 24.0
+        rows = [dict(t=step/20, amount=float(8 <= step/20 < 16), valid=True)
+                for step in range(480)]
+        source = 'synthetic jaw 0 -> 1 -> 0; equal fixed EEG energy; no human data'
+    else:
+        from .association_check import load_processing, recompute_recording
+        processing = load_processing(args.association_config)
+        raw, processor, _, statuses = recompute_recording(args.session, ['jaw'], processing)
+        valid = [row for row in processor.rows if row['input'] == 'jaw' and row['valid']]
+        if not valid:
+            raise ValueError('recording has no valid personal jaw calibration: '+str(statuses['jaw']))
+        start = valid[0]['t'] if args.start is None else args.start
+        duration = min(args.duration or 24, float(raw.relative[-1])-start)
+        if start < valid[0]['t'] or duration <= 0:
+            raise ValueError('choose a segment after valid jaw calibration')
+        rows = [dict(row, t=row['t']-start) for row in processor.rows
+                if row['input'] == 'jaw' and start-.5 <= row['t'] < start+duration]
+        source = dict(recording=str(args.session), raw_start=start, status=statuses['jaw'],
+                      eeg='equal fixed energies to isolate jaw speed; not recorded EEG competition')
+    score, decisions, controls = speed_score(config, rows, args.parts, duration)
+    before, _, _ = speed_score(config, rows, args.parts, duration, fixed_jaw=0.0)
+    return dict(source=source, config=config, parts=args.parts, seed=8, score=score,
+                score_before=before, selections=decisions, jaw_controls=controls, duration=duration+24)
+
+
+def run_live_speed(args, config):
+    from pythonosc.udp_client import SimpleUDPClient
+    from .association_check import load_processing, phase_plan
+    from .association_features import BodyProcessor
+    from .duet_acquisition import connect_inputs, ROLES, _json_samples
+    from .mapping_audition import find_sclang, receiver_port_candidates, keypress, _terminate_receiver
+    from .session_recorder import SessionRecorder
+    if not args.confirm_live_hardware:
+        raise ValueError('live jaw speed requires --confirm-live-hardware')
+    roles = ('A', 'B') if args.parts == 'duet' else (args.parts,)
+    bindings = {role: dict(stream_name=getattr(args, 'stream_name_'+role.lower()),
+                           source_id=getattr(args, 'source_id_'+role.lower())) for role in roles}
+    if any(not any(selector.values()) for selector in bindings.values()):
+        raise ValueError('each selected role needs --stream-name-a/b or --source-id-a/b')
+    processing = load_processing(args.association_config)
+    output = Path(args.performance_output).resolve()
+    output.mkdir(parents=True, exist_ok=True)
+    _, port = next(receiver_port_candidates())
+    setup = sc_setup(config, ROOT/'sound/performance_winter.scd')
+    script = output/'live.scd'
+    header = '(\nvar root, library, config, preset, definition, score, options, defDirectory;\n'
+    header += 'root = '+sc_atom(str(ROOT))+'; defDirectory = '+sc_atom(str(output))+';\n'+setup
+    body = '''
+s = Server(\\performance, NetAddr("127.0.0.1", PORT));
+s.options.numInputBusChannels=0; s.options.numOutputBusChannels=2;
+s.options.memSize=262144; s.options.numWireBufs=1024;
+s.waitForBoot({ s.sendMsg(\\d_loadDir, DEF); s.sync; "SPEED_READY".postln; }, 20, { 1.exit });
+)'''.replace('PORT', str(port)).replace('DEF', sc_atom(str(output)))
+    script.write_text(header+body, encoding='utf-8')
+    connections = {}
+    process = None
+    log = (output/'live.log').open('w', encoding='utf-8')
+    client = SimpleUDPClient('127.0.0.1', port)
+    try:
+        connections = connect_inputs(bindings)
+        print('Jaw speed check: equal fixed EEG probabilities; independent CH8 calibration per role.', flush=True)
+        process = subprocess.Popen([find_sclang(), '-D', str(script)], cwd=ROOT, stdout=log,
+                                   stderr=subprocess.STDOUT, creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+        deadline = time.monotonic()+30
+        while 'SPEED_READY' not in (output/'live.log').read_text(encoding='utf-8', errors='replace'):
+            if process.poll() is not None or time.monotonic() > deadline:
+                raise RuntimeError('audio server failed; see live.log')
+            time.sleep(.05)
+        scheduler = PerformanceScheduler(config)
+        bodies = {role: BodyProcessor('jaw', processing['association']['jaw'],
+                  connection['metadata']['nominal_srate'], processing['analysis']['rail_limit_uv']*.98)
+                  for role, connection in connections.items()}
+        plans = phase_plan('jaw', processing)
+        boundaries = []
+        elapsed = 0.0
+        for phase, length in plans:
+            boundaries.append((elapsed, phase))
+            elapsed += length
+        origin = time.monotonic()
+        phases = {}
+        sample_counts = {role: 0 for role in roles}
+        decision_count = 0
+        last_sample = {}
+        with SessionRecorder(output/('raw_'+str(time.time_ns())), session_id='jaw-speed', config=processing,
+                code_version='working-tree', source=dict(mode='live', real_eeg=True, bindings=bindings), seed=8,
+                monotonic_origin=origin, wall_origin=time.time(), allow_live_recording=True) as recorder:
+            for at, message in diagnostic_score(config):
+                if at <= .02 and message[2 if message[0] == 's_new' else 1] in [scheduler.engine.node(role) for role in roles]:
+                    if message[0] == 's_new':
+                        message = message + ['transportAlive', 0]
+                    client.send_message('/'+message[0], message[1:])
+            while True:
+                now = time.monotonic()
+                at = now-origin
+                if keypress() == 'q' or at >= (args.duration or elapsed):
+                    break
+                for role, connection in connections.items():
+                    phase = next(phase for begin, phase in reversed(boundaries) if at >= begin)
+                    body = bodies[role]
+                    if phases.get(role) != phase:
+                        print(f'{role}: {phase} (relax=放松, bite=轻咬); Q退出', flush=True)
+                        phases[role] = phase
+                        recorder.write('association_marker', now, dict(check='jaw', phase=phase,
+                            action='start', participant_id=role, sample_t=at, sample_index=sample_counts[role]))
+                        if phase.startswith(('validation', 'transfer')):
+                            body.freeze()
+                            print(f'{role}: calibration bounds={body.bounds}; {body.calibration_reason or "accepted"}', flush=True)
+                    samples, stamps = connection['inlet'].pull_chunk(timeout=0, max_samples=256)
+                    if len(stamps):
+                        sample_counts[role] += len(stamps)
+                        recorder.raw(at=time.monotonic(), sampled_at=list(stamps), samples=_json_samples(samples),
+                                     sample_rate=body.rate, channels=ROLES, units=['uV']*8,
+                                     mode='live', participant_id=role)
+                    for sample, stamp in zip(samples, stamps):
+                        mapped = stamp+connection['clock_offset']-origin
+                        if role in last_sample and mapped-last_sample[role] > .2:
+                            body.reset()
+                        last_sample[role] = mapped
+                        body.add_sample(sample[7], mapped, phase)
+                    latest = body.rows[-1] if body.rows else None
+                    if latest and latest['valid'] and 0 <= at-latest['t'] <= .5:
+                        scheduler.update(role, [0.0]*6, [True]*6, latest['amount'])
+                        client.send_message('/n_set', [scheduler.engine.node(role), 'transportAlive', 1])
+                messages = scheduler.advance(at)
+                for decision in scheduler.decisions[decision_count:]:
+                    recorder.write('group_selection', time.monotonic(), decision)
+                decision_count = len(scheduler.decisions)
+                for _, message in messages:
+                    client.send_message('/'+message[0], message[1:])
+                if messages:
+                    recorder.write('speed_control', time.monotonic(), dict(jaw=scheduler.jaw,
+                        speed={role: scheduler.engine.states[role].speed for role in roles}))
+                time.sleep(.01)
+    finally:
+        client.send_message('/quit', [])
+        if process is not None:
+            _terminate_receiver(process)
+        for connection in connections.values():
+            connection['inlet'].close_stream()
+        client.close()
+        log.close()
+
+
 def run_performance(args):
     from .mapping_audition import find_sclang, receiver_port_candidates
     if args.compare_core:
         raise ValueError('winter engine requires full-version audio comparison, not a legacy core swap')
     c = load_performance_config(args.performance_config)
-    if args.mode == 'replay':
+    if args.duration is not None and (not math.isfinite(args.duration) or args.duration <= 0):
+        raise ValueError('duration must be finite and positive')
+    if args.mode == 'live':
+        return run_live_speed(args, c)
+    if args.association_check == 'jaw':
+        trace = speed_replay(args, c)
+    elif args.mode == 'replay':
         trace = selection_replay(c, args.parts, json.loads(args.session.read_text(encoding='utf-8-sig')))
     else:
         trace = dict(source='fixed synthetic music controls; no EEG', config=c,
                      parts=args.parts, score=diagnostic_score(c, args.parts))
+    duration = trace.get('duration', 48.0)
     trace_json = json.dumps(trace, indent=2, allow_nan=False)
     output = Path(args.performance_output).resolve()
     output.mkdir(parents=True, exist_ok=True)
@@ -310,10 +578,10 @@ options.memSize = 262144; options.numWireBufs = 1024;
 Score([[0.0, [\d_loadDir, DEF_PATH]]] ++ score).recordNRT(
     oscFilePath: OUTPUT_PATH++".osc", outputFilePath: OUTPUT_PATH,
     sampleRate: 48000, headerFormat: "WAV", sampleFormat: "int24",
-    options: options, duration: 48.0,
+    options: options, duration: DURATION,
     action: { "PERFORMANCE_COMPLETE".postln; 0.exit });
 )
-'''.replace('OUTPUT_PATH', sc_atom(str(wav))).replace('DEF_PATH', sc_atom(str(output)))
+'''.replace('OUTPUT_PATH', sc_atom(str(wav))).replace('DEF_PATH', sc_atom(str(output))).replace('DURATION', str(duration))
         else:
             _, server_port = next(receiver_port_candidates())
             body = r'''
@@ -323,10 +591,10 @@ s.options.memSize = 262144; s.options.numWireBufs = 1024; s.options.sampleRate =
 s.waitForBoot({ Routine({
     s.sendMsg(\d_loadDir, DEF_PATH); s.sync;
     Score(score).play(s);
-    49.wait; s.quit; 1.wait; "PERFORMANCE_COMPLETE".postln; 0.exit;
+    DURATION.wait; s.quit; 1.wait; "PERFORMANCE_COMPLETE".postln; 0.exit;
 }).play(SystemClock) }, 20, { 1.exit });
 )
-'''.replace('SERVERPORT', str(server_port)).replace('DEF_PATH', sc_atom(str(output)))
+'''.replace('SERVERPORT', str(server_port)).replace('DEF_PATH', sc_atom(str(output))).replace('DURATION', str(duration+1))
         script = output/(name+'.scd')
         script.write_text(header+body, encoding='utf-8')
         with (output/(name+'.log')).open('w', encoding='utf-8') as log:

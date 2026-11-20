@@ -77,7 +77,7 @@
 
 ### F3 — 能量概率、咬肌 speed 与三个音乐时钟
 
-状态：首项「有效能量概率抽选」已从现有入口完成软件与离线音频验收，待主观试听。真实基线接入及三种新时钟尚未实现，不依赖 F2 完成来验收首项。
+状态：有效能量抽选及咬肌 speed 的三个独立时钟已实现。复用 CH8 的个人放松/活动校准；新增手动、原始录音重算及实时 speed 检查。真人六路 EEG 基线与整场阶段接入仍待完成，speed 检查使用等概率 EEG 来隔离速度作用。
 
 对应：SEL-01/02/03、SPD-01/02/03、B-01/02/03、RT-03。
 
@@ -109,7 +109,7 @@ python -m src.sdd.mapping_audition --performance --mode replay --session config/
 | 6.2–7.8 秒（A） | 4.04 秒已换组，听持续低弦是否从 D3 起的和弦变为 C3 起的和弦，改后留意 E4；不是一次亮度或速度切换 |
 | 13.2–15.4 秒（B） | 12.04 秒抽组，12.64 秒下一音才生效；比较 E5→G5 与 G4→D5，音符间隔仍为 1.4 秒 |
 
-已验证：6 项新增、96 项全量测试通过（UDP 回环在沙箱外通过）。`before.wav` 与改动前用固定普通明亮度渲染的 WAV 字节相同；两版均为 48 kHz 双声道、无削波、静音尾部。频谱确认 A 的 D3 / E4 和 B 的 E5 / G4 对比；全无效 fixture 的改后 WAV 峰值为 0。听感仍待作者验收。下一项是 A 的 0.125–0.5 次/秒选弦时钟。
+首项历史验证：6 项新增、96 项全量测试通过（UDP 回环在沙箱外通过）。原对照 WAV 已按作者要求删除，合成 fixture 与测试保留。当前咬肌 speed 复用 CH8 因果处理和个人校准，A/B 时钟与 B 五秒抽组、0.3 秒概率刷新已接入 PerformanceScheduler；102 项测试通过，真实 CH8 raw 重算和合成实时音频链路通过。B 音符槽位为 36，覆盖 5 音/秒及现有 release 的重叠。手动速度对照及实时/重放命令见操作指南末节。下一项是将 F2 的个人 EEG 基线和正式阶段接到同一调度器，再做双人佩戴验收；speed 检查当前固定 EEG 概率。
 
 ### F4 — Alpha 两态 brightness
 
@@ -201,7 +201,7 @@ python -m src.sdd.mapping_audition --performance --mode replay --session config/
 | F0 需求与方案 | 完成 | 本文与 REQUIREMENTS.md；已纳入本轮最新回复 |
 | F1 双声部基础 | 实现/软件与音频验证通过，待试听 | performance.py、performance.json、现有核心；[验收与命令](F1_ACCEPTANCE.md) |
 | F2 双人采集/校准/阶段 | 采集软件、本机双路暂停/恢复及重放通过；USB 拔插和双人佩戴待验证；校准/阶段待实现 | duet_acquisition.py；[验收与命令](F2_ACCEPTANCE.md) |
-| F3 概率与时钟 | 首项概率抽选软件与离线音频通过；听感待试听，三个时钟待实现 | performance.py、performance_selection_fixture.json；见 F3 首项命令 |
+| F3 概率与时钟 | 抽选、咬肌速率与三个时钟软件通过；真人完整演出及听感待验 | performance.py 中 PerformanceScheduler、RateClock；见操作指南 |
 | F4 alpha 两态 | 待实现 | 无 |
 | F5 音高事件 | 待实现 | 无 |
 | F6 无效与恢复 | 待实现 | 无 |

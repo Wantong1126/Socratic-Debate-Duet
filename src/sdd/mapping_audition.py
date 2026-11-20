@@ -750,6 +750,10 @@ def main(argv=None):
     parser.add_argument('--check-seconds', type=float, help='per-check manual demonstration duration (default 24s)')
     parser.add_argument('--montage', type=Path, help='confirmed actual live enabled channels/electrode positions/reference/bias JSON')
     args = parser.parse_args(argv)
+    if args.association_check == 'jaw':
+        args.performance = True
+        if args.check_output is not None:
+            args.performance_output = args.check_output
     if args.acquire_only:
         if not args.performance or args.association_check or args.render_performance or args.compare_core or args.actions or args.render_all or args.invitation or args.inspect:
             parser.error('--acquire-only requires --performance and cannot combine with music diagnostics')
@@ -761,17 +765,20 @@ def main(argv=None):
         except (ValueError, RuntimeError) as exc:
             parser.error(str(exc))
         return
-    if args.source_id_a or args.source_id_b or args.stream_name_a or args.stream_name_b or args.acquisition_output:
+    if not (args.performance and args.association_check == 'jaw' and args.mode == 'live') and (args.source_id_a or args.source_id_b or args.stream_name_a or args.stream_name_b or args.acquisition_output):
         parser.error('participant stream selectors and --acquisition-output require --acquire-only')
     if args.performance:
-        if args.mode == 'live' or args.association_check or args.render_all or args.invitation or args.actions:
+        jaw_speed = args.association_check == 'jaw'
+        if (args.mode == 'live' and not jaw_speed) or (args.association_check and not jaw_speed) or args.render_all or args.invitation or args.actions:
             parser.error('--performance uses --mode manual or synthetic --mode replay; live acquisition requires --acquire-only')
         if args.mode == 'manual' and args.session is not None:
             parser.error('--performance --mode manual does not accept --session')
-        if args.mode == 'replay' and (args.session is None or args.start is not None or args.duration is not None or args.inspect):
+        if args.mode == 'replay' and (args.session is None or (not jaw_speed and (args.start is not None or args.duration is not None)) or args.inspect):
             parser.error('performance replay needs --session with a selection fixture JSON and uses its fixed diagnostic timeline')
         if args.performance_output is None:
-            args.performance_output = ROOT/'reports/sdd_v1'/('f3_selection' if args.mode == 'replay' else 'f1_acceptance')
+            args.performance_output = ROOT/'reports/sdd_v1'/('f3_selection/jaw_speed' if jaw_speed else ('f3_selection' if args.mode == 'replay' else 'f1_acceptance'))
+        if args.mode == 'live' and args.render_performance:
+            parser.error('--render-performance is for manual/replay; live plays directly')
         from .performance import run_performance
         try:
             run_performance(args)

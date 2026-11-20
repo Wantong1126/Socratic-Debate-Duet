@@ -6,7 +6,7 @@ import unittest
 
 from src.sdd.performance import (PerformanceEngine, diagnostic_score,
                                  energy_probabilities, load_performance_config,
-                                 selection_replay)
+                                 selection_replay, PerformanceScheduler, RateClock, speed_score)
 from src.sdd.music_mapping import hz
 
 
@@ -70,6 +70,79 @@ class PerformanceTests(unittest.TestCase):
         message = self.engine.set_brightness('A', 'bright', 1)[0][1]
         self.assertEqual(message, ['n_setn', 1000, 'musicGroups', 4,
                                    *self.config['brightness_bright']])
+
+
+class SpeedTests(unittest.TestCase):
+    def run_clock(self, jaw, duration=16):
+        scheduler = PerformanceScheduler(load_performance_config())
+        notes = []
+        for step in range(duration*100+1):
+            at = step/100
+            for role in ('A', 'B'):
+                scheduler.update(role, [0]*6, [True]*6, jaw)
+            notes.extend(at for _, message in scheduler.advance(at)
+                         if message[0] == 'n_set' and message[1] == 1001 and 'noteTrigger' in message)
+        return scheduler, notes
+
+    def test_endpoints_and_five_second_group_clock(self):
+        for jaw, a_times, note_period in ((0, [0,8,16], .8), (1, list(range(0,17,2)), .2)):
+            scheduler, notes = self.run_clock(jaw)
+            self.assertEqual([row['t'] for row in scheduler.decisions if row['participant_id']=='A'], a_times)
+            self.assertEqual([row['t'] for row in scheduler.decisions if row['participant_id']=='B'], [0,5,10,15])
+            self.assertAlmostEqual(notes[1]-notes[0], note_period)
+
+    def test_rate_update_preserves_phase_and_smooths_speed(self):
+        clock = RateClock(1.25)
+        clock.tick(0, 1.25)
+        self.assertFalse(clock.tick(.4, 1.25))
+        phase = clock.phase
+        self.assertFalse(clock.tick(.4, 5))
+        self.assertEqual(clock.phase, phase)
+        self.assertFalse(clock.tick(.41, 5))
+        self.assertGreater(clock.rate, 1.25)
+        self.assertLess(clock.rate, 5)
+        self.assertTrue(clock.tick(.65, 5))
+
+    def test_empty_input_waits_for_initialization_and_stall_never_bursts(self):
+        scheduler = PerformanceScheduler(load_performance_config())
+        scheduler.update('B', [0]*6, [False]*6, 1)
+        self.assertEqual(scheduler.advance(0), [])
+        scheduler.update('B', [0]*6, [True]*6, 1)
+        self.assertEqual(len(scheduler.advance(20)), 3)
+        self.assertEqual(len(scheduler.advance(40)), 3)
+        self.assertEqual(scheduler.advance(40), [])
+        with self.assertRaises(ValueError):
+            scheduler.advance(39)
+
+    def test_invalid_jaw_holds_speed_and_participants_are_independent(self):
+        scheduler = PerformanceScheduler(load_performance_config())
+        scheduler.update('A', [0]*6, [True]*6, 1)
+        scheduler.update('B', [0]*6, [True]*6, 0)
+        scheduler.advance(0)
+        scheduler.update('A', [0]*6, [True]*6, None)
+        scheduler.advance(1)
+        self.assertEqual(scheduler.engine.states['A'].speed, .5)
+        self.assertEqual(scheduler.engine.states['B'].speed, 1.25)
+
+    def test_input_refresh_does_not_emit_select_or_reset_clock(self):
+        scheduler = PerformanceScheduler(load_performance_config())
+        scheduler.update('B', [0]*6, [True]*6, 0)
+        scheduler.advance(0)
+        for step in range(1, 8):
+            scheduler.update('B', [step]*6, [True]*6, 0)
+            self.assertEqual(scheduler.advance(step*.1), [])
+        self.assertEqual(len(scheduler.decisions), 1)
+        self.assertEqual(len(scheduler.advance(.8)), 3)
+
+    def test_score_uses_same_synth_spectrum_and_gain_for_both_jaw_inputs(self):
+        config = load_performance_config()
+        rows = [dict(t=step/20, valid=True, amount=1) for step in range(480)]
+        fast, _, _ = speed_score(config, rows)
+        slow, _, _ = speed_score(config, rows, fixed_jaw=0)
+        controls = lambda score: [row for row in score if row[1][0] == 's_new' or 'musicGroups' in row[1]]
+        self.assertEqual(controls(fast), controls(slow))
+        self.assertEqual(sum(row[1][0]=='s_new' for row in fast), 2)
+        self.assertGreater(len(fast), len(slow))
 
 
 class EnergySelectionTests(unittest.TestCase):
