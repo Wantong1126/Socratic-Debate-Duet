@@ -104,9 +104,15 @@ def connect_inputs(bindings, *, clock=time.monotonic):
     from pylsl import local_clock
     from src import window_engine as lsl
     if not bindings:
-        raise ValueError('select at least one participant using --source-id-a/--source-id-b')
+        raise ValueError('select at least one participant using --stream-name-a/--stream-name-b or --source-id-a/--source-id-b')
     streams = lsl.list_openbci_lsl()
-    selected = {p: lsl.select_openbci_stream(streams, source_id=s) for p, s in bindings.items()}
+    # GUI publishers can all use the literal source_id "openbcigui". Names
+    # (or name + source ID together) must therefore be usable as selectors.
+    selectors = {p: {'source_id': s} if isinstance(s, str) else s
+                 for p, s in bindings.items()}
+    if any(not any(s.values()) for s in selectors.values()):
+        raise ValueError('each participant requires an explicit stream selector')
+    selected = {p: lsl.select_openbci_stream(streams, **s) for p, s in selectors.items()}
     identities = [s.uid() for s in selected.values()]
     if len(set(identities)) != len(identities):
         raise ValueError('A/B must bind different physical LSL streams')
@@ -119,8 +125,13 @@ def connect_inputs(bindings, *, clock=time.monotonic):
             if any(u.lower() != 'unknown' and lsl.normalize_uv_unit(u) != 'uV'
                    for u in metadata.channel_units):
                 raise ValueError('stream units conflict with confirmed raw uV montage')
-            inlet = lsl.StreamInlet(info, max_buflen=10)
-            connections[p] = dict(inlet=inlet, metadata=asdict(metadata))
+            # liblsl recovery identifies a source by source_id, which is shared
+            # by stock GUI publishers. Keep the exact resolved outlet instead
+            # of risking recovery onto the other person's publisher. A rebuilt
+            # outlet requires an explicit fresh run and fresh clock correction.
+            inlet = lsl.StreamInlet(info, max_buflen=10, recover=False)
+            connections[p] = dict(inlet=inlet, metadata=asdict(metadata),
+                                  automatic_outlet_recovery=False)
             correction = float(inlet.time_correction(timeout=2))
             offset = clock()-local_clock()+correction
             if not np.isfinite(offset):
@@ -148,7 +159,12 @@ def run_acquisition(args, config, *, clock=time.monotonic, sleep=time.sleep):
     if args.mode == 'live':
         if not args.confirm_live_hardware:
             raise ValueError('live requires --confirm-live-hardware (each board: CH1-6 EEG, CH5/6 P3/P4, CH7 EOG, CH8 EMG, raw uV)')
-        bindings = {p: s for p, s in [('A', args.source_id_a), ('B', args.source_id_b)] if s}
+        bindings = {}
+        for p in ('A', 'B'):
+            selector = dict(source_id=getattr(args, f'source_id_{p.lower()}', None),
+                            stream_name=getattr(args, f'stream_name_{p.lower()}', None))
+            if any(selector.values()):
+                bindings[p] = {k: v for k, v in selector.items() if v is not None}
         connections = connect_inputs(bindings, clock=clock)
     elif args.mode == 'replay':
         if not args.session:
@@ -182,6 +198,7 @@ def run_acquisition(args, config, *, clock=time.monotonic, sleep=time.sleep):
                     purpose='silent performance input check', replay_of=str(args.session) if replay else None)) as recorder:
             print(f'DUET INPUTS silent; Q exits; recording={directory}', flush=True)
             last_print = -float('inf')
+            last_input_errors = {}
             while True:
                 now = clock()
                 if (duration is not None and now-origin >= duration) or keypress() == 'q':
@@ -205,9 +222,14 @@ def run_acquisition(args, config, *, clock=time.monotonic, sleep=time.sleep):
                         try:
                             samples, raw_stamps = c['inlet'].pull_chunk(timeout=0, max_samples=256)
                         except Exception as exc:
-                            recorder.write('input_error', clock(), dict(participant_id=p, reason=str(exc)))
+                            reason = f'{type(exc).__name__}: {exc}'
+                            if last_input_errors.get(p) != reason:
+                                recorder.write('input_error', clock(), dict(participant_id=p,
+                                    reason=reason, action='If the LSL outlet was recreated, exit with Q and restart acquisition.'))
+                                last_input_errors[p] = reason
                             continue
                         if len(raw_stamps):
+                            last_input_errors.pop(p, None)
                             chunks.append((p, c['metadata']['nominal_srate'], samples, raw_stamps,
                                            np.asarray(raw_stamps)+c['clock_offset']))
                 for p, rate, samples, raw_stamps, mapped in chunks:

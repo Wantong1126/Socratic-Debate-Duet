@@ -3,9 +3,10 @@
     var isB = role == \B, capacity = if(role == \B) { 32 } { 6 };
     SynthDef(name, { |out=0, gate=1, transportAlive=1, outputTrim=0.42,
         reverbMix=0.4, reverbTime=9, noteAttack=0.8, noteRelease=5,
-        cutoffHz=1800, resonanceQ=1.1, chordAttack=2.5, chordRelease=6|
+        cutoffHz=1800, resonanceQ=1.1, chordAttack=2.5, chordRelease=6,
+        associationBrightness=0|
         var bank, frequencies, trigger, counter, voices, dry, feedback, echo, wet, signal;
-        var groups, shade, alive;
+        var groups, shade, alive, brightness, basePartials, brightPartials, partialWeights, cutoffGain;
         bank = NamedControl.kr(\voicingBank, 0);
         frequencies = Select.kr(bank, [
             NamedControl.kr(\voiceFrequenciesA, 65.41!6),
@@ -13,6 +14,12 @@
         ]);
         groups = Lag.kr(NamedControl.kr(\musicGroups, [1,1,1,1]), 0.35);
         shade = (groups[1] / groups[0].max(0.18)).clip(1, 5.6);
+        brightness = ((shade-1) / ((1/0.18)-1)).clip(0,1) * associationBrightness;
+        basePartials = Array.fill(6, { |index| (index+1) ** -1.65 });
+        brightPartials = [0.65, 0.56, 0.42, 0.30, 0.25, 0.19];
+        partialWeights = basePartials.collect({ |base, index| base + ((brightPartials[index]-base) * brightness) });
+        partialWeights = partialWeights * (basePartials.squared.sum / partialWeights.squared.sum).sqrt;
+        cutoffGain = Select.kr(associationBrightness, [shade.sqrt, 1]);
         trigger = if(isB) { NamedControl.tr(\noteTrigger, 0) } {
             Changed.kr(bank) + Impulse.kr(0)
         } * gate;
@@ -32,12 +39,11 @@
                 var f = pitches[n].clip(40,1400);
                 Mix(Array.fill(6, { |i|
                     var h=i+1, partial=f*h;
-                    SinOsc.ar(partial.min(20000), 0,
-                        (h ** -1.65) * (partial < 20000))
+                    SinOsc.ar(partial.min(20000), 0, partialWeights[i] * (partial < 20000))
                 })) / if(isB) { 1 } { 2 }
             }));
             tone = RLPF.ar(tone, (cutoffHz.clip(500,7500)
-                * (1 + (filterEnv*0.3)) * shade.sqrt).clip(500,7500), resonanceQ.clip(0.7,2).reciprocal);
+                * (1 + (filterEnv*0.3)) * cutoffGain).clip(500,7500), resonanceQ.clip(0.7,2).reciprocal);
             Pan2.ar(tone * env, if(isB) { 0.08 } { (slot%3-1)*0.25 })
         });
         dry = Mix(voices) * if(isB) { 0.009 } { 0.018 };

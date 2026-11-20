@@ -88,6 +88,15 @@
     1,
     1
   ],
+  "alpha_association": {
+    "power_window_seconds": 0.25,
+    "update_rate_hz": 20,
+    "settle_seconds": 0.5,
+    "confirmation_seconds": 0.15,
+    "calibration_guard_seconds": 2,
+    "minimum_valid_seconds": 3,
+    "minimum_separation_ratio": 1.25
+  },
   "note_interval_seconds": 1.4,
   "chord_crossfade_seconds": 2.5,
   "note_crossfade_seconds": 0.04,

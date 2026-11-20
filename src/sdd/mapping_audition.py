@@ -728,14 +728,18 @@ def main(argv=None):
     parser.add_argument('--actions', type=Path, help='explicit scripted keyboard actions for reproducible diagnostics')
     parser.add_argument('--inspect', action='store_true')
     parser.add_argument('--render-all', action='store_true')
-    parser.add_argument('--performance', action='store_true', help='F1 duet engine with fixed diagnostic controls')
+    parser.add_argument('--performance', action='store_true', help='shared Winter performance engine')
     parser.add_argument('--acquire-only', action='store_true', help='F2 silent participant input/recording check in the performance system')
+    parser.add_argument('--alpha-association', action='store_true', help='F4 pre-performance replay from a marked participant-A raw recording')
+    parser.add_argument('--compare-alpha', action='store_true', help='render the legacy continuous alpha mapping with the same pad, chord and endpoints')
     parser.add_argument('--source-id-a', help='explicit participant A LSL source_id')
     parser.add_argument('--source-id-b', help='explicit participant B LSL source_id')
+    parser.add_argument('--stream-name-a', help='participant A LSL stream name (can disambiguate shared GUI source_id)')
+    parser.add_argument('--stream-name-b', help='participant B LSL stream name (can disambiguate shared GUI source_id)')
     parser.add_argument('--acquisition-output', type=Path, help='new directory for duet raw and input status records')
     parser.add_argument('--render-performance', action='store_true', help='NRT rendering of the same duet engine')
     parser.add_argument('--performance-config', type=Path, default=ROOT/'config/performance.json')
-    parser.add_argument('--performance-output', type=Path, default=ROOT/'reports/sdd_v1/f1_acceptance')
+    parser.add_argument('--performance-output', type=Path)
     parser.add_argument('--parts', choices=('A', 'B', 'duet'), default='duet')
     parser.add_argument('--compare-core', type=Path, help='saved pre-change core for identical-score comparison')
     parser.add_argument('--stream-name')
@@ -748,10 +752,14 @@ def main(argv=None):
     parser.add_argument('--check-seconds', type=float, help='per-check manual demonstration duration (default 24s)')
     parser.add_argument('--montage', type=Path, help='confirmed actual live enabled channels/electrode positions/reference/bias JSON')
     args = parser.parse_args(argv)
+    if args.compare_alpha and not (args.alpha_association and args.render_performance):
+        parser.error('--compare-alpha requires --alpha-association and --render-performance')
+    if args.alpha_association and not args.performance:
+        parser.error('--alpha-association requires --performance')
     if args.acquire_only:
-        if not args.performance or args.association_check or args.render_performance or args.compare_core or args.actions or args.render_all or args.invitation or args.inspect:
+        if not args.performance or args.association_check or args.alpha_association or args.render_performance or args.compare_core or args.actions or args.render_all or args.invitation or args.inspect:
             parser.error('--acquire-only requires --performance and cannot combine with music diagnostics')
-        if args.mode == 'replay' and (args.source_id_a or args.source_id_b):
+        if args.mode == 'replay' and (args.source_id_a or args.source_id_b or args.stream_name_a or args.stream_name_b):
             parser.error('replay uses recorded participant bindings, not live source IDs')
         from .duet_acquisition import run_acquisition
         try:
@@ -759,13 +767,20 @@ def main(argv=None):
         except (ValueError, RuntimeError) as exc:
             parser.error(str(exc))
         return
-    if args.source_id_a or args.source_id_b or args.acquisition_output:
-        parser.error('participant source IDs and --acquisition-output require --acquire-only')
+    if args.source_id_a or args.source_id_b or args.stream_name_a or args.stream_name_b or args.acquisition_output:
+        parser.error('participant stream selectors and --acquisition-output require --acquire-only')
     if args.performance:
-        if args.mode != 'manual' or args.association_check or args.render_all or args.invitation or args.session or args.actions:
-            parser.error('F1 --performance requires --mode manual and fixed controls; acquisition arrives in F2')
+        if args.alpha_association:
+            if (args.mode != 'replay' or not args.session or args.parts == 'B' or args.association_check or
+                    args.render_all or args.invitation or args.actions or args.inspect or args.alpha_check_output):
+                parser.error('--alpha-association uses --mode replay --session MARKED_RAW and only the sustained A pad')
+        elif args.mode != 'manual' or args.association_check or args.render_all or args.invitation or args.session or args.actions:
+            parser.error('--performance requires --mode manual for fixed controls or --alpha-association for marked raw replay')
         from .performance import run_performance
-        run_performance(args)
+        try:
+            run_performance(args)
+        except (ValueError, RuntimeError) as exc:
+            parser.error(str(exc))
         return
     if args.render_performance or args.compare_core:
         parser.error('--render-performance and --compare-core require --performance')

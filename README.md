@@ -1,10 +1,12 @@
 # Socratic Debate Duet（SDD）
 
-F2 的双路采集分项已接入现有入口：`python -m src.sdd.mapping_audition --performance --acquire-only --mode live --source-id-a "实际A源ID" --source-id-b "实际B源ID" --confirm-live-hardware`。这是静音输入检查，持续保存 A/B 原始数据；三轮校准与阶段尚未实现。命令、重放和验收边界见 [F2 分项验收](docs/F2_ACCEPTANCE.md)。
+F2 的双路采集分项已接入现有入口：`python -m src.sdd.mapping_audition --performance --acquire-only --mode live --stream-name-a "participant_A" --stream-name-b "participant_B" --confirm-live-hardware`（名称替换为实际两个板各自发布的流名称）。这是静音输入检查，持续保存 A/B 原始数据；三轮校准与阶段尚未实现。命令、重放和验收边界见 [F2 分项验收](docs/F2_ACCEPTANCE.md)。
 
 双人演奏的新需求已整理为 [需求基准](docs/REQUIREMENTS.md) 和 [实现清单](docs/IMPLEMENTATION_PLAN.md)。F1 双声部音乐基础已接入现有入口，当前使用固定控制输入验收；双人采集与后续映射尚未完成。下面的单人流程仍可运行。
 
 F1 实时验收：`python -m src.sdd.mapping_audition --performance --mode manual`。离线导出加 `--render-performance`；具体前后对照、试听秒数和验证边界见 [F1 验收说明](docs/F1_ACCEPTANCE.md)。
+
+F4 单人预演重放：现有入口加 `--performance --alpha-association --mode replay --session`，用带标注的本人 raw 建立普通/增强两态，不依赖 F2 手动采集。前后对照、完整命令与试听秒点见 [F4 分项验收](docs/F4_ACCEPTANCE.md)。下表是仍保留的旧单人入口。
 
 现在做的是单人进入辩论前的练习：先学会“我的活动怎样改变我的声音”。两人辩论、自我声部辨认与 reimagination 是后续研究，当前没有把它们判为完成。
 
