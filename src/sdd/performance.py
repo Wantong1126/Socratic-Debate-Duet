@@ -1,8 +1,4 @@
-"""Shared duet music engine; F1 fixed controls through the existing CLI.
-
-Acquisition, calibration, probabilistic selection and blink events are later
-stages. The diagnostic score uses the same commands for live and NRT audio.
-"""
+"""Shared music engine and score playback for fixed controls and alpha replay."""
 from dataclasses import dataclass, field
 import hashlib
 import json
@@ -85,6 +81,23 @@ class PerformanceEngine:
         notes = self.config['groups_'+role][state.group]
         return notes if role == 'A' else [notes[state.note_position % len(notes)]]
 
+    def start_voice(self, role, at, *, alpha_association=False):
+        config = self.config
+        message = ['s_new', 'performanceField'+role, self.node(role), 0, 0,
+            'musicEnabled', 1, 'transportAlive', 1, 'masterEnergy', config['master_energy'],
+            'noteMode', int(role == 'B'), 'attack', 2.0 if role == 'A' else .05,
+            'noteAttack', config['note_attack_seconds'], 'noteRelease', config['note_release_seconds'],
+            'cutoffHz', config['roles'][role]['cutoff_hz'],
+            'resonanceQ', config['resonance_q'],
+            'chordAttack', config['roles']['A']['attack_seconds'],
+            'chordRelease', config['roles']['A']['release_seconds'],
+            'voicingCrossfade', config['chord_crossfade_seconds'] if role == 'A' else config['note_crossfade_seconds'],
+            'outputTrim', config['output_trim'], 'reverbMix', config['roles'][role]['reverb_mix'],
+            'reverbTime', config['roles'][role]['reverb_seconds']]
+        if alpha_association:
+            message.extend(['voicingBank', self.states[role].bank, 'associationBrightness', 1])
+        return [at, message]
+
     def emit_voicing(self, role, at):
         state, node = self.states[role], self.node(role)
         notes = self.voicing(role)
@@ -109,12 +122,14 @@ class PerformanceEngine:
         return self.emit_voicing(role, at) if role == 'A' else []
 
     def set_brightness(self, role, endpoint, at):
-        node = self.node(role)
+        self.node(role)
         if endpoint not in ('normal', 'bright'):
             raise ValueError('unknown brightness endpoint')
         self.states[role].brightness = endpoint
-        return [[at, ['n_setn', node, 'musicGroups', 4,
-                      *self.config['brightness_'+endpoint]]]]
+        return self.spectrum_target(role, self.config['brightness_'+endpoint], at)
+
+    def spectrum_target(self, role, weights, at):
+        return [[at, ['n_setn', self.node(role), 'musicGroups', 4, *weights]]]
 
     def advance(self, at):
         if not math.isfinite(at) or at < self.last_time:
@@ -140,17 +155,7 @@ def diagnostic_score(config, parts='duet'):
     engine = PerformanceEngine(config)
     score = []
     for role in ('A', 'B'):
-        score.append([0.01, ['s_new', 'performanceField'+role, engine.node(role), 0, 0,
-            'musicEnabled', 1, 'transportAlive', 1, 'masterEnergy', config['master_energy'],
-            'noteMode', int(role == 'B'), 'attack', 2.0 if role == 'A' else .05,
-            'noteAttack', config['note_attack_seconds'], 'noteRelease', config['note_release_seconds'],
-            'cutoffHz', config['roles'][role]['cutoff_hz'],
-            'resonanceQ', config['resonance_q'],
-            'chordAttack', config['roles']['A']['attack_seconds'],
-            'chordRelease', config['roles']['A']['release_seconds'],
-            'voicingCrossfade', config['chord_crossfade_seconds'] if role == 'A' else config['note_crossfade_seconds'],
-            'outputTrim', config['output_trim'], 'reverbMix', config['roles'][role]['reverb_mix'],
-            'reverbTime', config['roles'][role]['reverb_seconds']]])
+        score.append(engine.start_voice(role, .01))
         score += engine.set_brightness(role, 'normal', .02)
     score += engine.emit_voicing('A', .03)
     for step in range(240):
@@ -174,7 +179,7 @@ def diagnostic_score(config, parts='duet'):
     return sorted(score, key=lambda row: row[0])
 
 
-def sc_setup(config, core):
+def sc_setup():
     """One SynthDef factory/preset for real time and offline rendering."""
     return r'''
 thisProcess.interpreter.executeFile(root +/+ "sound/performance_winter.scd");
@@ -190,21 +195,28 @@ def run_performance(args):
     if args.compare_core:
         raise ValueError('winter engine requires full-version audio comparison, not a legacy core swap')
     c = load_performance_config(args.performance_config)
-    score = diagnostic_score(c, args.parts)
-    output = Path(args.performance_output).resolve()
+    if args.alpha_association:
+        from .alpha_association import association_replay
+        from .music_mapping import load_config
+        jobs, details = association_replay(args.session, c, args.start, args.duration,
+            legacy_config=load_config(args.config) if args.compare_alpha else None)
+        inputs = dict(details, config=c, parts='A', scores=jobs)
+        default_output = ROOT/'reports/sdd_v1/f4_acceptance'
+    else:
+        score = diagnostic_score(c, args.parts)
+        jobs = {'after': score}
+        inputs = dict(source='fixed synthetic music controls; no EEG', config=c, parts=args.parts, score=score)
+        default_output = ROOT/'reports/sdd_v1/f1_acceptance'
+    output = Path(args.performance_output or default_output).resolve()
     output.mkdir(parents=True, exist_ok=True)
-    (output/'input.json').write_text(json.dumps(dict(source='fixed synthetic music controls; no EEG',
-        config=c, parts=args.parts, score=score), indent=2), encoding='utf-8')
-    current = ROOT/'sound/eeg_harmonic_field_v2_core.scd'
-    jobs = [('after', current)]
-    if args.compare_core:
-        jobs.insert(0, ('before', Path(args.compare_core).resolve()))
+    (output/'input.json').write_text(json.dumps(inputs, indent=2, allow_nan=False), encoding='utf-8')
+    core = ROOT/'sound/eeg_harmonic_field_v2_core.scd'
     manifest = {}
-    for name, core in jobs:
-        setup = sc_setup(c, core)
+    for name, score in jobs.items():
+        end = score[-1][0]
         wav = output/(name+'.wav')
         header = '(\nvar root, library, config, preset, definition, score, options, defDirectory;\n'
-        header += 'root = '+sc_atom(str(ROOT))+';\ndefDirectory = '+sc_atom(str(output))+';\n'+setup
+        header += 'root = '+sc_atom(str(ROOT))+';\ndefDirectory = '+sc_atom(str(output))+';\n'+sc_setup()
         # Both role definitions are written by sc_setup.
         header += '\nscore = '+sc_atom(score)+';\n'
         if args.render_performance:
@@ -215,10 +227,10 @@ options.memSize = 262144; options.numWireBufs = 1024;
 Score([[0.0, [\d_loadDir, DEF_PATH]]] ++ score).recordNRT(
     oscFilePath: OUTPUT_PATH++".osc", outputFilePath: OUTPUT_PATH,
     sampleRate: 48000, headerFormat: "WAV", sampleFormat: "int24",
-    options: options, duration: 48.0,
+    options: options, duration: SCORE_END,
     action: { "PERFORMANCE_COMPLETE".postln; 0.exit });
 )
-'''.replace('OUTPUT_PATH', sc_atom(str(wav))).replace('DEF_PATH', sc_atom(str(output)))
+'''.replace('OUTPUT_PATH', sc_atom(str(wav))).replace('DEF_PATH', sc_atom(str(output))).replace('SCORE_END', str(end))
         else:
             _, server_port = next(receiver_port_candidates())
             body = r'''
@@ -228,15 +240,15 @@ s.options.memSize = 262144; s.options.numWireBufs = 1024; s.options.sampleRate =
 s.waitForBoot({ Routine({
     s.sendMsg(\d_loadDir, DEF_PATH); s.sync;
     Score(score).play(s);
-    49.wait; s.quit; 1.wait; "PERFORMANCE_COMPLETE".postln; 0.exit;
+    SCORE_END.wait; s.quit; 1.wait; "PERFORMANCE_COMPLETE".postln; 0.exit;
 }).play(SystemClock) }, 20, { 1.exit });
 )
-'''.replace('SERVERPORT', str(server_port)).replace('DEF_PATH', sc_atom(str(output)))
+'''.replace('SERVERPORT', str(server_port)).replace('DEF_PATH', sc_atom(str(output))).replace('SCORE_END', str(end+1))
         script = output/(name+'.scd')
         script.write_text(header+body, encoding='utf-8')
         with (output/(name+'.log')).open('w', encoding='utf-8') as log:
             result = subprocess.run([find_sclang(), '-D', str(script)], cwd=ROOT,
-                stdout=log, stderr=subprocess.STDOUT, timeout=120,
+                stdout=log, stderr=subprocess.STDOUT, timeout=max(120, end+40),
                 creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
         log_text = (output/(name+'.log')).read_text(encoding='utf-8', errors='replace')
         if result.returncode or any(v in log_text for v in ('ERROR:', 'FAILURE IN SERVER')) or 'PERFORMANCE_COMPLETE' not in log_text:
