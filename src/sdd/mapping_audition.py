@@ -728,7 +728,7 @@ def main(argv=None):
     parser.add_argument('--actions', type=Path, help='explicit scripted keyboard actions for reproducible diagnostics')
     parser.add_argument('--inspect', action='store_true')
     parser.add_argument('--render-all', action='store_true')
-    parser.add_argument('--performance', action='store_true', help='F1 duet engine with fixed diagnostic controls')
+    parser.add_argument('--performance', action='store_true', help='duet engine with fixed music controls and optional CH7 replay')
     parser.add_argument('--acquire-only', action='store_true', help='F2 silent participant input/recording check in the performance system')
     parser.add_argument('--calibrate-participant', choices=('A', 'B'), help='text-only three-round live eye calibration for one participant')
     parser.add_argument('--source-id-a', help='explicit participant A LSL source_id')
@@ -738,9 +738,8 @@ def main(argv=None):
     parser.add_argument('--acquisition-output', type=Path, help='new directory for duet raw and input status records')
     parser.add_argument('--render-performance', action='store_true', help='NRT rendering of the same duet engine')
     parser.add_argument('--performance-config', type=Path, default=ROOT/'config/performance.json')
-    parser.add_argument('--performance-output', type=Path, default=ROOT/'reports/sdd_v1/f1_acceptance')
+    parser.add_argument('--performance-output', type=Path)
     parser.add_argument('--parts', choices=('A', 'B', 'duet'), default='duet')
-    parser.add_argument('--compare-core', type=Path, help='saved pre-change core for identical-score comparison')
     parser.add_argument('--stream-name')
     parser.add_argument('--confirm-live-hardware', action='store_true')
     parser.add_argument('--alpha-check-output', type=Path,
@@ -754,7 +753,7 @@ def main(argv=None):
     if args.calibrate_participant and (not args.acquire_only or args.mode != 'live'):
         parser.error('--calibrate-participant requires --performance --acquire-only --mode live')
     if args.acquire_only:
-        if not args.performance or args.association_check or args.render_performance or args.compare_core or args.actions or args.render_all or args.invitation or args.inspect:
+        if not args.performance or args.association_check or args.render_performance or args.actions or args.render_all or args.invitation or args.inspect:
             parser.error('--acquire-only requires --performance and cannot combine with music diagnostics')
         if args.mode == 'replay' and (args.source_id_a or args.source_id_b or args.stream_name_a or args.stream_name_b):
             parser.error('replay uses recorded participant bindings, not live source IDs')
@@ -767,13 +766,20 @@ def main(argv=None):
     if args.source_id_a or args.source_id_b or args.stream_name_a or args.stream_name_b or args.acquisition_output:
         parser.error('participant stream selectors and --acquisition-output require --acquire-only')
     if args.performance:
-        if args.mode != 'manual' or args.association_check or args.render_all or args.invitation or args.session or args.actions:
-            parser.error('F1 --performance requires --mode manual and fixed controls; acquisition arrives in F2')
+        if args.mode == 'live' or args.association_check or args.render_all or args.invitation or args.actions or args.inspect:
+            parser.error('--performance music uses --mode manual or --mode replay')
+        if args.mode == 'replay' and not args.session:
+            parser.error('--performance --mode replay requires a recorded blink --session')
+        if args.mode == 'manual' and (args.session or args.start is not None or args.duration is not None):
+            parser.error('--session, --start and --duration apply to performance replay')
         from .performance import run_performance
-        run_performance(args)
+        try:
+            run_performance(args)
+        except (ValueError, FileNotFoundError) as exc:
+            parser.error(str(exc))
         return
-    if args.render_performance or args.compare_core:
-        parser.error('--render-performance and --compare-core require --performance')
+    if args.render_performance:
+        parser.error('--render-performance requires --performance')
     config = load_config(args.config)
     if args.association_check:
         from .association_check import run_association
