@@ -20,7 +20,25 @@ python -m src.sdd.mapping_audition --performance --mode manual --render-performa
 
 输出为 `reports/sdd_v1/f1_acceptance/after.wav`，24 秒音乐加 4 秒收尾。`--parts A` / `--parts B` 可隔离声部，建议配合 `--performance-output` 保存到不同子目录。默认 0–8 秒 A，8–16 秒 B，16–24 秒合奏；切换时有短淡入淡出。
 
-下表记录 F1 当时的同 score 对照。当前入口使用冬季声音基准，F1 的对照脚本和相应核心可从 Git 历史查阅。
+本轮已保存修改前核心并完成完全相同 score 的前后渲染：
+
+```powershell
+python -m src.sdd.mapping_audition --performance --mode manual --render-performance --compare-core reports/sdd_v1/f1_acceptance/core_before.scd
+Start-Process reports/sdd_v1/f1_acceptance/before.wav
+# 听完 before 后再运行下一行；保持系统音量不变。
+Start-Process reports/sdd_v1/f1_acceptance/after.wav
+```
+
+若要在新的 checkout 重建本轮前版本（只创建不存在的快照，避免覆盖）：
+
+```powershell
+New-Item -ItemType Directory -Force reports/sdd_v1/f1_acceptance | Out-Null
+if (!(Test-Path reports/sdd_v1/f1_acceptance/core_before.scd)) {
+    python -c "import pathlib,subprocess; p=pathlib.Path('reports/sdd_v1/f1_acceptance/core_before.scd'); p.write_bytes(subprocess.check_output(['git','show','HEAD:sound/eeg_harmonic_field_v2_core.scd']))"
+}
+```
+
+以上 `HEAD` 命令仅适用于本轮改动尚未提交时；提交后应使用本轮改动前的 commit。生成数据被 gitignore 排除。
 
 原版没有双声部入口；`before.wav` 是同一套新双声部控制 score 通过修改前合成核心的结果，不声称原版已实现双人演奏。两版固定音组、音序、速度、明暗切换、增益、混响及输出音量；旧核心不认识 B 的逐音包络，因此差异正是本轮新增的合成行为。随机振荡器起始相位/混响状态不用于逐样本抵消比较。
 

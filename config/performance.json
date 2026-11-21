@@ -104,11 +104,6 @@
   "note_crossfade_seconds": 0.04,
   "note_attack_seconds": 0.8,
   "note_release_seconds": 5,
-  "drift": {
-    "lower_top_notes": [0, 1, 2],
-    "attack_seconds": 0.04,
-    "level": 0.55
-  },
   "frequency_range_hz": [
     40,
     1400

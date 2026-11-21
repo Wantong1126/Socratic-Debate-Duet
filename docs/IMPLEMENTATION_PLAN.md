@@ -134,38 +134,9 @@ python -m src.sdd.mapping_audition --performance --mode replay --session config/
 
 ### F5 — A drift、B tremble 与优先级
 
-状态：A drift 已接入现有演奏入口，从原始 EEG 和 CH7 重算 F3 选组与眨眼。B tremble 待实现。
+状态：待实现。
 
 对应：EVT-01、EVT-A1/A2/A3/A4/A5/A6、EVT-B1/B2、ST-01。
-
-| 可独立验收功能 | 对应需求 | 验收方式与状态 |
-| --- | --- | --- |
-| A drift 与优先级 | EVT-01、EVT-A1–A6、ST-01/02、SEL-01/03 | 同源重算选组、五格往返和独立尾音。用合成双路测试核对 A 暂缓期间 B 逐音与选组连续。现场眨眼检测与扬声器听感待验收。 |
-| B tremble | EVT-B1/B2 | 从 B 当前单音下行至本组最近的可用音，短交叉淡化后返回。核对下一音边界和音组连续性。待实现。 |
-
-#### A drift 重放验收
-
-从项目根目录运行。`--session` 指向含原始八列、安静基线与 CH7 校准标记的 A 录音。省略 `--render-performance` 可实时播放。
-
-```powershell
-python -m src.sdd.mapping_audition --performance --mode replay --parts A --session 'D:/sdd-sonification/reports/sdd_v1/live_sessions/blink_live_retry01' --start 20.44 --duration 7.5 --render-performance
-```
-
-输出默认在 `reports/dev/f5_f3_replay/`。`before.wav` 和 `after.wav` 用同一 raw 片段、种子 8、F3 音组、普通频谱、包络和空间参数。`after.wav` 启用 A drift。旧试听只重算 CH7，和弦由 F1 的固定诊断时间线提供。
-
-先用约 **9.82–20.09 秒**的本人安静段估计各通道 5/95 分位，并限幅归一化。如重放开始时有效候选未就绪，等待首次有效抽选。此次 CH1–4 为平线，P3/P4 各有 4 个不重叠有效基线窗。首次两通道都高于各自的 95 分位，概率各为 0.5，抽到 P3 的 G2/D3/A3/C4。旧试听片段的固定和弦为 D3/A3/C4/G4。此录音只有 A，CH8 未标注个人校准，A 以 0.125 次/秒的下限驱动选弦时钟。
-
-- **0.8–1.7 秒**听新和弦里的低 G2。对比旧固定和弦时，保持普通亮度、A 独奏和其他合成参数一致。
-- **1.840–2.340 秒**听 A 齐奏下行并返回。2.090 秒到中段；随后在 2.34–3.5 秒听前格的释放尾音。用同目录的 `before.wav` 对听无手势的 A。
-- **6.441–6.941 秒**听第二次往返。第二次候选来自录音的间隔段，尚无动作真值。
-
-`input.json` 保存原始记录指纹、候选能量、有效性、随机抽选、每格 MIDI、调度时刻、release 起点和待用目标。F4 预演仍用独立的 `--alpha-association` 重放。
-
-首版使用五个起音时刻，按配置将顶部一音、两音各降一个八度，返程沿原排列。每格用 40 ms 起音和原 pad 的 6 秒 release。若 A 在返回时换弦，返回格至少发声 80 ms，新和弦仍在返回时刻启动。每格音高在起音时写入独立节点，释放完成后节点自回收。按每 0.5 秒最多五格估算，6 秒的释放窗内约有 60 组，另计短持音与边界起音。候选检测沿用录音自己的 EOG 校准和质量规则，手势 0.5 秒的锁定单独计时。
-
-116 项自动测试通过。前后 WAV 均为 48 kHz 双声道、无削波、尾部静音，首次 drift 前逐采样一致。固定旧和弦的对照只改变了音高指令。F4 预演用同一 raw 片段与 `main` 对照，控制指令和两版 WAV 逐采样一致。实时重放正常结束，SuperCollider 记录 10 个 drift 节点的起音及释放。连续 15 次手势的调度测试覆盖 60 组以上重叠和弦及 B 指令隔离。现场传感器链路、扬声器听感和端到端延迟待验收。
-
-#### 实施步骤
 
 - 复用 EOG 候选与事件去重；优先减少误触，记录被拒绝候选原因。
 - A 保存触发时当前和弦的顶部至中段 voicing 列；前 0.25 秒逐格下行，后 0.25 秒按原序返回，每格整组音同时重新起音。
@@ -236,7 +207,7 @@ python -m src.sdd.mapping_audition --performance --mode replay --parts A --sessi
 | F2 双人采集/校准/阶段 | 双路采集/重放通过；USB 插回恢复暂缓；三轮标注和样本检查通过合成测试，真人及阶段接入待做 | duet_acquisition.py、duet_calibration.py；[验收与命令](F2_ACCEPTANCE.md) |
 | F3 概率与时钟 | 抽选、咬肌速率与三个时钟软件通过；真人完整演出及听感待验 | performance.py 中 PerformanceScheduler、RateClock；见操作指南 |
 | F4 alpha 两态 | 单人预演重放、两态和频谱验证通过；待作者试听及 F2 实时校准/演出切换 | `alpha_brightness.py`、`alpha_association.py`；[验收与命令](F4_ACCEPTANCE.md) |
-| F5 音高事件 | A drift 重放已通过软件、离线与本机实时验证，B tremble 待实现 | performance.py、performance_winter.scd、performance.json |
+| F5 音高事件 | 待实现 | 无 |
 | F6 无效与恢复 | 待实现 | 无 |
 | F7 集成与双人验收 | 待实现 | 无 |
 

@@ -7,13 +7,6 @@ import numpy as np
 from src.eeg_control_features import CHANNELS
 
 
-def energy_baseline(values):
-    low, high = (float(value) for value in np.percentile(values, [5, 95]))
-    if high-low <= np.finfo(float).eps*max(high, 1)*32:
-        return dict(reason='degenerate_energy_range')
-    return dict(p05_uv2=low, p95_uv2=high)
-
-
 class EyeCalibration:
     phases = ('eyes_open', 'eyes_closed') * 3
     transition_seconds = 1.0
@@ -100,7 +93,9 @@ class EyeCalibration:
         for role in CHANNELS:
             groups = [values(segment, role) for segment in open_segments]
             if self.done and all(len(group) >= self.minimum_windows for group in groups):
-                energy[role] = energy_baseline(sum(groups, []))
+                low, high = (float(value) for value in np.percentile(sum(groups, []), [5, 95]))
+                energy[role] = (dict(p05_uv2=low, p95_uv2=high) if high-low > np.finfo(float).eps*max(high, 1)*32
+                                else dict(reason='degenerate_energy_range'))
             else:
                 energy[role] = dict(reason='insufficient_open_windows')
 

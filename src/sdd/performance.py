@@ -1,9 +1,6 @@
 """Duet music commands shared by realtime playback and NRT rendering."""
-from bisect import bisect_right
-from collections import defaultdict
 from dataclasses import dataclass, field
 import hashlib
-from itertools import groupby
 import json
 import math
 from numbers import Real
@@ -17,17 +14,10 @@ from .mapping_render import sc_atom
 
 ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_SELECTION_BETA = 2.0
-DRIFT_HALF_SECONDS = .25
 MUSIC_END = 24.1
 RENDER_END = 48.0
-REPLAY_PREROLL = .04
 
 
-def drift_voicings(notes, counts):
-    """Lower successive upper notes by one octave, retaining each chord tone."""
-    pitches = sorted(notes)
-    return [sorted(note - (12 if i >= len(pitches)-count else 0)
-                   for i, note in enumerate(pitches)) for count in counts]
 def load_performance_config(path=ROOT/'config/performance.json'):
     c = json.loads(Path(path).read_text(encoding='utf-8'))
     # F1 and F4 configurations written before F3 are still usable.
@@ -67,22 +57,6 @@ def load_performance_config(path=ROOT/'config/performance.json'):
             raise ValueError('cutoff must stay within 500..7500 Hz')
     if not 0 < c['roles']['A']['attack_seconds'] <= 4 or not 0 < c['roles']['A']['release_seconds'] <= 6:
         raise ValueError('A envelope exceeds the six-chord pool budget')
-    if 'drift' in c:
-        drift = c['drift']
-        counts = drift['lower_top_notes']
-        if (len(counts) < 2 or counts[0] != 0
-                or any(type(count) is not int for count in counts)
-                or any(a >= b for a, b in zip(counts, counts[1:]))
-                or counts[-1] > min(map(len, c['groups_A']))):
-            raise ValueError('drift requires successive counts of upper notes to lower')
-        if not (0 < drift['attack_seconds'] <= DRIFT_HALF_SECONDS/(2*(len(counts)-1))
-                and 0 < drift['level'] <= 1):
-            raise ValueError('invalid drift attack or level')
-        for notes in c['groups_A']:
-            voicings = drift_voicings(notes, counts)
-            if (any(max(a) <= max(b) for a, b in zip(voicings, voicings[1:]))
-                    or any(not limits[0] <= hz(n) <= limits[1] for v in voicings for n in v)):
-                raise ValueError('each A drift step must lower the top pitch within range')
     if not math.isfinite(c['speed']['smoothing_seconds']) or c['speed']['smoothing_seconds'] <= 0:
         raise ValueError('speed smoothing must be positive')
     return c
@@ -182,7 +156,7 @@ class PerformanceScheduler:
         if not math.isfinite(at) or at < self.last_time:
             raise ValueError('music clock must be finite and monotonic')
         self.last_time = at
-        messages = self.engine.finish_drift(at)
+        messages = []
         for role, clock in self.clocks.items():
             if role not in self.inputs:
                 continue
@@ -196,10 +170,7 @@ class PerformanceScheduler:
             low, high = self.engine.config['speed'][role]
             target = low+(high-low)*self.jaw[role]
             due = clock.tick(at, target)
-            if role == 'A' and self.engine.active_drift:
-                state.pending_target['speed'] = clock.rate
-            else:
-                state.speed = clock.rate
+            state.speed = clock.rate
             select = due if role == 'A' else (self.group_at is None or at >= self.group_at-1e-9)
             if select:
                 selected, decision = self.engine.select_group(role, energy=energy, valid=valid, at=at)
@@ -225,12 +196,6 @@ class PerformanceEngine:
                        for role in ('A', 'B')}
         self.states['B'].speed = 1/config['note_interval_seconds']
         self.last_time = -1.0
-        self.performance_since = math.inf
-        self.seen_blinks = set()
-        self.blinks = []
-        self.active_drift = None
-        self.held_drift_voice = None
-        self.next_drift_node = 2000
 
     @staticmethod
     def node(role):
@@ -262,38 +227,30 @@ class PerformanceEngine:
             message.extend(['voicingBank', self.states[role].bank, 'associationBrightness', 1])
         return [at, message]
 
-    def emit_voicing(self, role, at, *, resume_chord=False):
+    def emit_voicing(self, role, at):
         state, node = self.states[role], self.node(role)
         notes = self.voicing(role)
         if not notes:
             return []
         state.bank = 1-state.bank
         suffix = 'A' if state.bank == 0 else 'B'
-        resume = ['chordHold', 1] if resume_chord else []
         return [[at, ['n_setn', node, 'voiceFrequencies'+suffix, 6,
                       *[hz(n) for n in notes], *([65.41]*(6-len(notes)))]],
                 [at, ['n_setn', node, 'voiceWeights'+suffix, 6,
                       *([1.0]*len(notes)), *([0.0]*(6-len(notes)))]],
                 [at, ['n_set', node, 'voicingBank', state.bank,
-                      *resume, 'noteTrigger', int(role == 'B')]]]
+                      'noteTrigger', int(role == 'B')]]]
 
     def set_group(self, role, group, at):
         self.node(role)
         if isinstance(group, bool) or not isinstance(group, int) or not 0 <= group < 6:
             raise ValueError('group index must be 0..5')
         state = self.states[role]
-        result = self.finish_drift(at) if role == 'A' else []
-        if role == 'A' and self.active_drift:
-            state.pending_target['group'] = group
-            return result
         if state.group == group:
-            return result
+            return []
         state.group = group
         state.note_position = 0
-        if role == 'A':
-            release = self.release_drift_voice(at)
-            result += release + self.emit_voicing(role, at, resume_chord=bool(release))
-        return result
+        return self.emit_voicing(role, at) if role == 'A' else []
 
     def select_group(self, role, *, energy, valid, at):
         self.node(role)
@@ -317,119 +274,23 @@ class PerformanceEngine:
         self.node(role)
         if endpoint not in ('normal', 'bright'):
             raise ValueError('unknown brightness endpoint')
-        result = self.finish_drift(at) if role == 'A' else []
-        if role == 'A' and self.active_drift:
-            self.states[role].pending_target['brightness'] = endpoint
-            return result
         self.states[role].brightness = endpoint
-        weights = self.config['brightness_'+endpoint]
-        result += self.spectrum_target(role, weights, at)
-        if role == 'A' and self.held_drift_voice:
-            result.append([at, ['n_setn', self.held_drift_voice['node'], 'musicGroups', 4, *weights]])
-        return result
+        return self.spectrum_target(role, self.config['brightness_'+endpoint], at)
 
     def spectrum_target(self, role, weights, at):
         return [[at, ['n_setn', self.node(role), 'musicGroups', 4, *weights]]]
-
-    def set_performance(self, enabled, at):
-        self.performance_since = at if enabled else math.inf
-
-    def release_drift_voice(self, at, *, stopping=False):
-        voice, self.held_drift_voice = self.held_drift_voice, None
-        if voice is None:
-            return []
-        # Make the returned top voicing audible even when a new chord is due
-        # at the exact return boundary. This does not extend the event lock.
-        attack = self.config['drift']['attack_seconds']
-        release_at = at if stopping else max(at, voice['at'] + 2*attack)
-        voice['released_at'] = release_at
-        return [[release_at, ['n_set', voice['node'], 'gate', 0]]]
-
-    def accept_a_blink(self, candidate, at):
-        result = self.finish_drift(at)
-        event_id = candidate['event_id']
-        record = dict(candidate, received_at=at, accepted=False)
-        self.blinks.append(record)
-        if event_id in self.seen_blinks:
-            record['reason'] = 'duplicate'
-            return result
-        self.seen_blinks.add(event_id)
-        if not candidate['valid']:
-            return result
-        if candidate['onset_t'] < self.performance_since or at < self.performance_since:
-            record['reason'] = 'outside_performance'
-        elif not candidate['onset_t'] <= candidate['t'] <= at <= candidate['t']+.5:
-            record['reason'] = 'stale_or_invalid_time'
-        elif self.active_drift:
-            record['reason'] = 'drift_refractory'
-        elif self.states['A'].group is None:
-            record['reason'] = 'waiting_for_a_group'
-        else:
-            state = self.states['A']
-            drift = self.config['drift']
-            downward = drift_voicings(self.voicing('A'), drift['lower_top_notes'])
-            route = downward + downward[-2::-1]
-            spacing = DRIFT_HALF_SECONDS/(len(downward)-1)
-            record.update(accepted=True, reason='', group=state.group, steps=[],
-                          returns_at=at+2*DRIFT_HALF_SECONDS)
-            self.active_drift = record
-            state.event_state = 'drift'
-            result.append([at, ['n_set', self.node('A'), 'chordHold', 0]])
-            role = self.config['roles']['A']
-            for i, notes in enumerate(route):
-                onset = at + i*spacing if i < len(route)-1 else record['returns_at']
-                result += self.release_drift_voice(onset)
-                node = self.next_drift_node
-                self.next_drift_node += 1
-                voice = dict(at=onset, midi=notes, node=node, released_at=None)
-                record['steps'].append(voice)
-                self.held_drift_voice = voice
-                result += [
-                    [onset, ['s_new', 'performanceDrift', node, 0, 0,
-                             'attack', drift['attack_seconds'], 'release', role['release_seconds'],
-                             'level', drift['level'], 'cutoffHz', role['cutoff_hz'],
-                             'resonanceQ', self.config['resonance_q']]],
-                    [onset, ['n_setn', node, 'frequencies', 6,
-                             *map(hz, notes), *([65.41]*(6-len(notes)))]],
-                    [onset, ['n_setn', node, 'weights', 6,
-                             *([1.0]*len(notes)), *([0.0]*(6-len(notes)))]],
-                    [onset, ['n_setn', node, 'musicGroups', 4,
-                             *self.config['brightness_'+state.brightness]]],
-                ]
-        return result
-
-    def finish_drift(self, at):
-        event = self.active_drift
-        if event is None or at < event['returns_at']:
-            return []
-        self.active_drift = None
-        state = self.states['A']
-        state.event_state = 'idle'
-        target = state.pending_target.copy()
-        state.pending_target.clear()
-        deadline = event['returns_at']
-        event['applied_target'] = dict(target, at=deadline)
-        result = []
-        if 'group' in target:
-            result += self.set_group('A', target['group'], deadline)
-        if 'brightness' in target:
-            result += self.set_brightness('A', target['brightness'], deadline)
-        if 'speed' in target:
-            state.speed = target['speed']
-        return result
 
     def advance(self, at):
         if not math.isfinite(at) or at < self.last_time:
             raise ValueError('music clock must be finite and monotonic')
         self.last_time = at
-        result = self.finish_drift(at)
         state = self.states['B']
         if not 0 < state.speed <= 5:
             raise ValueError('B note speed must stay within 0..5 notes/second')
         if state.group is None or at + 1e-9 < state.next_note:
-            return result
+            return []
         # No catch-up burst after a host stall.
-        result += self.emit_voicing('B', at)
+        result = self.emit_voicing('B', at)
         state.note_position += 1
         state.next_note = at + 1/state.speed
         return result
@@ -503,91 +364,6 @@ def selection_replay(config, parts, fixture):
         score=score, score_before=diagnostic_score(fixed_config, parts))
 
 
-def drift_score(config, frames, jaw_rows, candidates, start, end, max_age, *, seed):
-    """Drive the performance scheduler from A's causal features and confirmed blinks."""
-    scheduler = PerformanceScheduler(config, seed=seed)
-    engine = scheduler.engine
-    engine.set_performance(True, REPLAY_PREROLL)
-    events = defaultdict(list)
-    for candidate in candidates:
-        events[candidate['t']].append(candidate)
-    timestamps = [row['t'] for row in frames]
-    jaw_times = [row['t'] for row in jaw_rows]
-
-    def fresh(rows, times, at):
-        index = bisect_right(times, at+1e-9)-1
-        return rows[index] if index >= 0 and at-times[index] <= max_age else None
-
-    score = []
-    duration = end-start
-    ticks = {round(REPLAY_PREROLL + step/100, 5) for step in range(math.ceil(duration*100))}
-    for at in sorted(ticks | events.keys()):
-        raw_at = start + (at-REPLAY_PREROLL)
-        eeg = fresh(frames, timestamps, raw_at)
-        jaw = fresh(jaw_rows, jaw_times, raw_at)
-        scheduler.update('A', eeg['energy'] if eeg else [None]*6, eeg['valid'] if eeg else [False]*6,
-                         jaw['amount'] if jaw and jaw['valid'] else None)
-        changes = scheduler.advance(at)
-        if not score and engine.states['A'].group is not None:
-            # Start in the same bundle as the first selected frequencies.
-            score.append(engine.start_voice('A', at))
-            score += engine.set_brightness('A', 'normal', at)
-        score += changes
-        for candidate in events.get(at, ()):
-            score += engine.accept_a_blink(candidate, at)
-
-    if not score:
-        raise ValueError('no fresh calibrated EEG candidates in the replay interval')
-    off_at = REPLAY_PREROLL + duration + 2*DRIFT_HALF_SECONDS
-    score += engine.finish_drift(off_at)
-    score += engine.release_drift_voice(off_at, stopping=True)
-    score.extend([[off_at, ['n_set', engine.node('A'), 'gate', 0]], [off_at+24, ['c_set', 0, 0]]])
-    return sorted(score, key=lambda row: row[0]), scheduler.decisions, engine.blinks
-
-
-def drift_replay(args, config):
-    from .association_check import digest, load_processing, recompute_recording, replay_segments
-    from .duet_acquisition import replay_energy
-
-    if args.parts == 'B' or 'drift' not in config:
-        raise ValueError('raw blink replay requires participant A and an A drift configuration')
-    source, features, markers, statuses = recompute_recording(
-        args.session, ['blink', 'jaw'], load_processing(args.association_config))
-    source_end = float(source.relative[-1])
-    quiet = [m for m in markers if m['check'] == 'blink' and m['phase'] == 'calibration_baseline']
-    spans = [(left['sample_t'], right['sample_t']) for left, right in zip(quiet, quiet[1:])
-             if left['action'] == 'start' and right['action'] == 'end'
-             and 0 <= left['sample_t'] < right['sample_t'] <= source_end]
-    start = spans[0][1] if args.start is None and spans else args.start
-    spans = [span for span in spans if start is not None and span[1] <= start]
-    if start is None or not math.isfinite(start) or not spans or start >= source_end:
-        raise ValueError('choose a replay start after a marked quiet blink calibration and within the recording')
-    end = min(source_end, start+(7.5 if args.duration is None else args.duration))
-    segments = replay_segments(features, markers, ['blink'], statuses, source_end)
-    if not segments:
-        raise ValueError('recording requires calibrated CH7 and blink validation samples')
-    frames, baselines = replay_energy(source, *spans[-1], end)
-    max_age = source.metadata['config']['session']['max_age_seconds']
-    jaw = sorted((row for row in features.rows if row['input'] == 'jaw'), key=lambda row: row['t'])
-    candidates = [dict(event, raw_t=event['t'], raw_onset_t=event['onset_t'],
-                       t=REPLAY_PREROLL + (event['t']-start), onset_t=REPLAY_PREROLL + (event['onset_t']-start))
-                  for event in features.events if start <= event['t'] < end
-                  and any(segment['start'] <= event['t'] < segment['end'] for segment in segments)]
-    seed = 8
-    score, selections, blinks = drift_score(config, frames, jaw, candidates, start, end, max_age, seed=seed)
-    trace = dict(source='participant A raw EEG/EOG replay', stage='performance',
-                 records_sha256=digest(args.session/'records.jsonl'), session=str(args.session),
-                 config=config, parts='A', seed=seed, raw_start=start, raw_duration=end-start,
-                 score_start=REPLAY_PREROLL, quiet_baseline_seconds=spans[-1], energy_baselines=baselines,
-                 eeg_frames=frames, jaw_status=statuses['jaw'],
-                 jaw_source='calibrated CH8' if any(row['valid'] and start-max_age <= row['t'] < end for row in jaw)
-                 else 'default minimum rate; no calibrated CH8 in this clip',
-                 blink_candidates=blinks, selections=selections, score=score)
-    if args.render_performance:
-        trace['score_before'], _, _ = drift_score(config, frames, jaw, (), start, end, max_age, seed=seed)
-    return trace
-
-
 def sc_setup():
     """One SynthDef factory/preset for real time and offline rendering."""
     return r'''
@@ -596,7 +372,6 @@ thisProcess.interpreter.executeFile(root +/+ "sound/performance_winter.scd");
     definition = ~winterField.value(("performanceField" ++ role).asSymbol, role);
     definition.writeDefFile(defDirectory);
 };
-~winterDrift.value.writeDefFile(defDirectory);
 '''
 
 
@@ -775,6 +550,8 @@ s.waitForBoot({ s.sendMsg(\\d_loadDir, DEF); s.sync; "SPEED_READY".postln; }, 20
 
 def run_performance(args):
     from .mapping_audition import find_sclang, receiver_port_candidates
+    if args.compare_core:
+        raise ValueError('winter engine requires full-version audio comparison, not a legacy core swap')
     c = load_performance_config(args.performance_config)
     if args.duration is not None and (not math.isfinite(args.duration) or args.duration <= 0):
         raise ValueError('duration must be finite and positive')
@@ -792,9 +569,6 @@ def run_performance(args):
         if args.association_check == 'jaw':
             inputs = speed_replay(args, c)
             default_output = ROOT/'reports/sdd_v1/f3_selection/jaw_speed'
-        elif args.mode == 'replay' and args.session.is_dir():
-            inputs = drift_replay(args, c)
-            default_output = ROOT/'reports/dev/f5_f3_replay'
         elif args.mode == 'replay':
             if args.start is not None or args.duration is not None:
                 raise ValueError('selection fixtures use a fixed timeline; use a recorded raw directory to select an interval')
@@ -810,16 +584,14 @@ def run_performance(args):
     output = Path(args.performance_output or default_output).resolve()
     output.mkdir(parents=True, exist_ok=True)
     (output/'input.json').write_text(json.dumps(inputs, indent=2, allow_nan=False), encoding='utf-8')
+    core = ROOT/'sound/eeg_harmonic_field_v2_core.scd'
     manifest = {}
     for name, score in jobs.items():
         end = score[-1][0]
         wav = output/(name+'.wav')
         header = '(\nvar root, definition, score, options, defDirectory;\n'
         header += 'root = '+sc_atom(str(ROOT))+';\ndefDirectory = '+sc_atom(str(output))+';\n'+sc_setup()
-        # Write a new voice and its initial voicing in the same OSC bundle.
-        bundles = [[at, *(message for _, message in rows)]
-                   for at, rows in groupby(score, key=lambda row: row[0])]
-        header += '\nscore = '+sc_atom(bundles)+';\n'
+        header += '\nscore = '+sc_atom(score)+';\n'
         if args.render_performance:
             body = r'''
 options = ServerOptions.new;
@@ -839,15 +611,8 @@ s = Server(\performance, NetAddr("127.0.0.1", SERVERPORT));
 s.options.numInputBusChannels = 0; s.options.numOutputBusChannels = 2;
 s.options.memSize = 262144; s.options.numWireBufs = 1024; s.options.sampleRate = 48000;
 s.waitForBoot({ Routine({
-    var scoreStart;
     s.sendMsg(\d_loadDir, DEF_PATH); s.sync;
-    ['/n_go', '/n_end'].do { |address|
-        OSCFunc({ |msg|
-            if(msg[1] >= 2000) { "DRIFT_NODE % % %".format(address, msg[1], Main.elapsedTime-scoreStart).postln };
-        }, address, s.addr);
-    };
-    scoreStart = Main.elapsedTime + s.latency;
-    Score(score).play(s, SystemClock);
+    Score(score).play(s);
     SCORE_END.wait; s.quit; 1.wait; "PERFORMANCE_COMPLETE".postln; 0.exit;
 }).play(SystemClock) }, 20, { 1.exit });
 )
@@ -861,7 +626,8 @@ s.waitForBoot({ Routine({
         log_text = (output/(name+'.log')).read_text(encoding='utf-8', errors='replace')
         if result.returncode or any(v in log_text for v in ('ERROR:', 'FAILURE IN SERVER')) or 'PERFORMANCE_COMPLETE' not in log_text:
             raise RuntimeError('performance failed; inspect '+str(output/(name+'.log')))
-        manifest[name] = dict(winter_sha256=hashlib.sha256((ROOT/'sound/performance_winter.scd').read_bytes()).hexdigest(),
+        manifest[name] = dict(core_sha256=hashlib.sha256(core.read_bytes()).hexdigest(),
+            winter_sha256=hashlib.sha256((ROOT/'sound/performance_winter.scd').read_bytes()).hexdigest(),
             score_sha256=hashlib.sha256(json.dumps(score).encode()).hexdigest(),
             human_listening='pending')
         if args.render_performance:

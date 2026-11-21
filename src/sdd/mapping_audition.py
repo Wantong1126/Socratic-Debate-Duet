@@ -743,6 +743,7 @@ def main(argv=None):
     parser.add_argument('--performance-config', type=Path, default=ROOT/'config/performance.json')
     parser.add_argument('--performance-output', type=Path)
     parser.add_argument('--parts', choices=('A', 'B', 'duet'), default='duet')
+    parser.add_argument('--compare-core', type=Path, help='saved pre-change core for identical-score comparison')
     parser.add_argument('--stream-name')
     parser.add_argument('--confirm-live-hardware', action='store_true')
     parser.add_argument('--alpha-check-output', type=Path,
@@ -765,7 +766,7 @@ def main(argv=None):
         if args.check_output is not None:
             args.performance_output = args.check_output
     if args.acquire_only:
-        if not args.performance or args.association_check or args.alpha_association or args.render_performance or args.actions or args.render_all or args.invitation or args.inspect:
+        if not args.performance or args.association_check or args.alpha_association or args.render_performance or args.compare_core or args.actions or args.render_all or args.invitation or args.inspect:
             parser.error('--acquire-only requires --performance and cannot combine with music diagnostics')
         if args.mode == 'replay' and (args.source_id_a or args.source_id_b or args.stream_name_a or args.stream_name_b):
             parser.error('replay uses recorded participant bindings, not live source IDs')
@@ -797,8 +798,8 @@ def main(argv=None):
         except (OSError, ValueError, RuntimeError) as exc:
             parser.error(str(exc))
         return
-    if args.render_performance:
-        parser.error('--render-performance requires --performance')
+    if args.render_performance or args.compare_core:
+        parser.error('--render-performance and --compare-core require --performance')
     config = load_config(args.config)
     if args.association_check:
         from .association_check import run_association
