@@ -7,31 +7,31 @@
 ## 1. 先听声音，不用戴电极
 
 ```powershell
-python -m src.sdd.mapping_audition --mode manual --association-check all --check-output reports/sdd_v1/association_checks/manual_all
+python -m src.sdd.mapping_audition --mode manual --association-check alpha --check-output reports/sdd_v1/association_checks/manual_alpha
 ```
 
-每项 24 秒：明亮度低→中→高→低，手动响度短包络，声音色彩低→中→高→低。它不生成真人 raw，也不证明生理关联。先确认声音变化能听出、听着舒适。
+24 秒明亮度低→中→高→低。眨眼检查将 alpha 换为 blink。咬肌速度见文末独立命令；旧 all 入口已停用。
 
 ## 2. 佩戴后自动提示、自动录制
 
 已有布局：CH5=P3、CH6=P4、CH7=垂直 EOG、CH8=咬肌 EMG；SRB2 耳夹参考，BIAS。CH1–CH4 本轮可关闭或为零。接线记录已经按项目事实填入 `config/association_montage.local.json`；只需核对本次实际启用状态与文件列明的少数未记录细节，再将 `confirmed` 改为 true。不要重新填写整份空模板。
 
 ```powershell
-python -m src.sdd.mapping_audition --mode live --association-check all --stream-name obci_eeg1 --confirm-live-hardware --montage config/association_montage.local.json --check-output reports/sdd_v1/live_sessions/association_all
+python -m src.sdd.mapping_audition --mode live --association-check alpha --stream-name obci_eeg1 --confirm-live-hardware --montage config/association_montage.local.json --check-output reports/sdd_v1/live_sessions/association_alpha
 ```
 
 使用实际 LSL 名称。按提示完成校准、正式验证和朗读，约 7–8 分钟加启动/等待时间。无需数字键或 V；Q 停止。中途切换、暂停、重置或持续断流会终止为 INCOMPLETE，已有数据仍保存。
 
-blink 和 jaw 在真人、手动及重放模式都只显示终端文字，不播语音；all 从 alpha 切到 blink/jaw 时会取消尚未播完的 alpha 提示。
+blink 和 jaw 只显示终端文字，不播语音。
 
 ## 3. 先无声检查，再从同一份 raw 重放
 
 将下面的 `--session` 换成上一步实际打印的目录，包括可能的 retry 后缀。
 
 ```powershell
-python -m src.sdd.mapping_audition --mode replay --association-check all --inspect --session reports/sdd_v1/live_sessions/association_all --check-output reports/sdd_v1/association_checks/inspect_all
+python -m src.sdd.mapping_audition --mode replay --association-check alpha --inspect --session reports/sdd_v1/live_sessions/association_alpha --check-output reports/sdd_v1/association_checks/inspect_alpha
 
-python -m src.sdd.mapping_audition --mode replay --association-check all --session reports/sdd_v1/live_sessions/association_all --check-output reports/sdd_v1/association_checks/replay_all
+python -m src.sdd.mapping_audition --mode replay --association-check alpha --session reports/sdd_v1/live_sessions/association_alpha --check-output reports/sdd_v1/association_checks/replay_alpha
 ```
 
 重放会从原始样本重新滤波和校准，自动选择有效阶段并在录音末尾停止。不用猜 start/duration。它打印录制时和当前的代码/声音版本；无法使用的通道明确跳过。
@@ -42,7 +42,7 @@ python -m src.sdd.mapping_audition --mode replay --association-check all --sessi
 python -m src.sdd.mapping_audition --mode replay --association-check blink --session reports/sdd_v1/live_sessions/blink_live_retry01 --start 21 --duration 7 --check-output reports/sdd_v1/association_checks/replay_blink_excerpt
 ```
 
-所有命令把 `all` 换成 `alpha`、`blink` 或 `jaw` 即可单独做一项。旧 alpha 录音只适合 alpha：
+上述 alpha 命令可换为 blink；jaw 的参数见文末。旧 alpha 录音只适合 alpha：
 
 ```powershell
 python -m src.sdd.mapping_audition --mode replay --association-check alpha --session reports/sdd_v1/live_sessions/alpha_open_closed_20261011_04_retry01 --check-output reports/sdd_v1/association_checks/replay_old_alpha
@@ -54,8 +54,24 @@ python -m src.sdd.mapping_audition --mode replay --association-check alpha --ses
 
 raw、特征、提示和实际控制在同一份记录里可对时。语音起播未实测，记 unknown。COMPLETE 只说明流程走完，不说明关联、听感或舒适度通过。
 
-默认 brightness 参数与 alpha 算法保留。作者认可对比度，但持续最亮约 20 秒仍刺耳。三项目前依次检查；colour≥1 会盖掉 brightness，尚未完成三路组合。
+默认 brightness 参数与 alpha 算法保留。作者认可对比度，但持续最亮约 20 秒仍刺耳。完整三路组合尚未完成。
 
 详细接线、算法、时间和开发工具解释见 [技术记录](TECHNICAL_NOTES.md)。
 
 现有五候选手动菜单与 `--alpha-check-output` 保持兼容。旧 demo 和归档说明已删除，日常只使用本文的统一入口。
+
+## 咬肌 speed
+
+同一 performance 引擎支持 A 选弦、B 逐音及 B 固定五秒选组。以下检查使用固定等概率 EEG；CH8 只改速度。`--parts A` / `B` 可隔离角色。
+
+```powershell
+python -m src.sdd.mapping_audition --performance --association-check jaw --mode manual --parts duet --render-performance
+python -m src.sdd.mapping_audition --performance --association-check jaw --mode live --parts A --stream-name-a participant_A --confirm-live-hardware
+python -m src.sdd.mapping_audition --performance --association-check jaw --mode replay --parts B --session D:/sdd-sonification/reports/sdd_v1/live_sessions/jaw_live --render-performance --performance-output reports/sdd_v1/f3_selection/jaw_recording
+```
+
+实时检查按文字依次等待滤波、放松、三轮轻咬/放松，校准达到门槛后发声；Q 退出。双路检查用 `--parts duet --stream-name-a participant_A --stream-name-b participant_B`；双方独立校准和速度。记录保存在输出目录的唯一 raw 子目录，含身份、校准标记和原始八列。当前 raw 重算入口只支持原单人 A 记录，双路新记录尚未接入该重算入口。
+
+手动输入为 0–8 秒放松、8–16 秒活动、16–24 秒放松。导出的 before.wav 是同样输入但将 J 固定为 0 的对照；after.wav 应用 J。保持音量一致，听 9–15 秒 B 的密度增加、A 的选弦机会增多，17–23 秒逐渐放缓。两版增益、音色、包络、混响相同；重叠发音增加会自然提高混音能量，没有咬肌→振幅控制。真实 jaw_live 的原始记录状态为 INCOMPLETE，只使用已成功校准的有效片段，不能据此声称整场真人通过。
+
+验证：102 项测试通过；手动与真实 raw 对照为 48 kHz 双声道、无削波、尾部静音。合成八列输入通过真实音频服务器的实时校准、发声及清理；真人佩戴延迟和主观听感待验。旧 reports 下临时试听脚本已删除，复用现有模块与唯一 CLI。

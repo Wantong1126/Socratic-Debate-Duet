@@ -194,7 +194,7 @@ B tremble 初始时长应短于最短普通逐音间隔，或通过明确事件�
 
 ## 6. 当前代码事实与目标差距
 
-2026-11-20 F5 分项更新：双人演奏引擎中的 A drift 已支持从校准过的 CH7 录音重算候选并重放，覆盖 EVT-A1–A6、EVT-01 与 ST-01 的事件门控。B tremble、真人实时路由与扬声器听感仍待验收。重放方式和证据见 [F5 实施与验收](IMPLEMENTATION_PLAN.md#f5--a-driftb-tremble-与优先级)。
+F5 分项更新：现有演奏入口从 A 的原始录音重算 EEG 能量和 CH7 候选，将 drift 应用于 F3 选中的和弦，演出固定普通亮度。覆盖 EVT-A1–A6、EVT-01、ST-01/02；双人实时路由、B tremble 与听感待验收。重放方式见 [F5 实施与验收](IMPLEMENTATION_PLAN.md#f5--a-driftb-tremble-与优先级)。
 
 2026-11-18 F2 分项更新：双路输入绑定、独立处理/时钟/质量、raw 记录及重放已完成软件验收；真人双板未验证。三轮校准、基线与阶段仍待实现，F2 未整体完成。详见 [F2 分项验收](F2_ACCEPTANCE.md)。
 
@@ -203,7 +203,7 @@ B tremble 初始时长应短于最短普通逐音间隔，或通过明确事件�
 - 当前是单人 audition/association 路径，不是完成的双人演出系统。
 - brightness 当前连续跟随 alpha；睁/闭眼提示是标签，不是检测状态。
 - 当前 blink 音乐结果是响度下凹/回弹；不是 A 整组排列往返或 B 下行邻音返回。
-- 当前 jaw 控制 colour；必须改为本需求的 speed-only，不能顺带保留 colour 或 amplitude 映射。
+- CH8 现已接到 performance 的 speed-only；旧 jaw→colour 入口已被取代。真实 EEG 竞争与整场流程的接入仍待验证。
 - 当前 association 路径保持固定和弦，没有本需求的通道概率竞争。
 - Synth 内部两个 A/B bank 用于同一乐器换弦淡化，不是两位参与者。
 - 现有 B 高频音区和逐音调度未实现；旧 40–500 Hz 范围及 1.35 秒换弦淡化不能直接作为 B 的逐音参数。

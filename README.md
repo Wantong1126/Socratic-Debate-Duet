@@ -8,7 +8,7 @@ F1 实时验收：`python -m src.sdd.mapping_audition --performance --mode manua
 
 F4 单人预演重放：现有入口加 `--performance --alpha-association --mode replay --session`，用带标注的本人 raw 建立普通/增强两态。前后对照和试听秒点见 [F4 分项验收](docs/F4_ACCEPTANCE.md)。
 
-F5 的 A drift 可用 `--performance --mode replay` 从已校准的 CH7 录音重算眨眼候选。命令、前后对照和试听秒数见 [F5 实施与验收](docs/IMPLEMENTATION_PLAN.md#f5--a-driftb-tremble-与优先级)。
+F5 的 A drift 用 `--performance --mode replay` 从同一份录音重算 EEG 选组与 CH7 眨眼，演出亮度固定为普通态。复现命令和试听秒点见 [F5 实施与验收](docs/IMPLEMENTATION_PLAN.md#f5--a-driftb-tremble-与优先级)。
 
 现在做的是单人进入辩论前的练习：先学会“我的活动怎样改变我的声音”。两人辩论、自我声部辨认与 reimagination 是后续研究，当前没有把它们判为完成。
 
@@ -18,14 +18,14 @@ F5 的 A drift 可用 `--performance --mode replay` 从已校准的 CH7 录音�
 | --- | --- | --- |
 | CH5/CH6 的 P3/P4 alpha | 连续明亮度 | 已有真人录音；对比度认可，持续最亮仍刺耳 |
 | CH7 垂直 EOG 的眨眼候选 | 一次短暂响度下凹、回弹 | 代码已接通，真人候选可靠性待检验 |
-| CH8 咬肌强度 | 连续 sound colour | 放松/轻咬合校准已实现，真人与朗读反馈待验收 |
+| CH8 咬肌强度 | A 选弦速率 / B 逐音速率 | 复用个人校准；手动、真实 raw 重算和实时入口已接通，真人待验 |
 
-`all` 按顺序检查三项。没有实现三路同时有效调制；当前 colour 到簧管/玻璃端会盖掉 brightness。
+alpha/blink 分别检查；jaw 使用 performance 引擎。完整双人生理演出仍待集成。
 
 从项目根目录运行最短的试听：
 
 ```powershell
-python -m src.sdd.mapping_audition --mode manual --association-check all --check-output reports/sdd_v1/association_checks/manual_all
+python -m src.sdd.mapping_audition --performance --mode manual --association-check jaw --parts B
 ```
 
 每项 24 秒。真人采集、无声检查和同份 raw 重放命令见操作指南。`--alpha-check-output` 命令保留。默认声音继续使用已认可的 brightness contrast 配置。

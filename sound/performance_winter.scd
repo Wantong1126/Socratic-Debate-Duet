@@ -21,7 +21,7 @@
 
 // Persistent role synths: immutable pitch per overlapping envelope, shared FX.
 ~winterField = { |name, role|
-    var isB = role == \B, capacity = if(role == \B) { 32 } { 6 };
+    var isB = role == \B, capacity = if(role == \B) { 36 } { 6 };
     SynthDef(name, { |out=0, gate=1, transportAlive=1, outputTrim=0.42,
         reverbMix=0.4, reverbTime=9, noteAttack=0.8, noteRelease=5,
         cutoffHz=1800, resonanceQ=1.1, chordAttack=2.5, chordRelease=6,

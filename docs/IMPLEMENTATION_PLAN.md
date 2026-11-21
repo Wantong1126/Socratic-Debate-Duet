@@ -1,6 +1,6 @@
 # SDD 实现清单与验收对应
 
-更新：2026-11-16。需求来源：[需求基准](REQUIREMENTS.md)。本文是目标实施顺序，不表示已有功能。旧实现事实仍见 [架构](ARCHITECTURE.md) 与 [技术记录](TECHNICAL_NOTES.md)。
+更新：2026-11-18。需求来源：[需求基准](REQUIREMENTS.md)。本文是目标实施顺序，不表示已有功能。旧实现事实仍见 [架构](ARCHITECTURE.md) 与 [技术记录](TECHNICAL_NOTES.md)。
 
 ## 1. 工作规则
 
@@ -20,7 +20,7 @@
 | 双路输入与连接 | src/window_engine.py；src/sdd/mapping_audition.py 的 connect_live | 提取/复用连接逻辑；为 A/B 分别绑定流和处理器，避免复制 LSL 发现与时间逻辑 |
 | EEG 特征 | src/eeg_preprocessing.py；src/eeg_control_session.py；src/eeg_control_features.py；src/sdd/audition_features.py | 复用六通道功率与因果滤波；每通道独立有效性、本人基线；alpha 建立双类校准及两态判定 |
 | EOG/EMG | src/sdd/association_features.py | 保留独立原始列、滤波与候选事件；EMG 输出只成为 speed 输入；禁止 EEG 低通误用于 EMG |
-| 音乐决策 | src/sdd/music_mapping.py；src/sdd/performance.py | 保留旧录音兼容；F1 的 PerformanceEngine/ParticipantState 已集中维护独立音组、逐音与 brightness 目标；概率与 speed 输入待 F3 |
+| 音乐决策 | src/sdd/music_mapping.py；src/sdd/performance.py | 保留旧录音兼容；PerformanceEngine/ParticipantState 维护独立音组、逐音与 brightness 目标；已支持按已归一化能量抽组，真实基线与 speed 接入待完成 |
 | 调度与事件仲裁 | src/sdd/session_runtime.py；src/sdd/blink_protocol.py | 新增或提取 performance_scheduler.py，维护 A 选弦、B 5 秒选组、B 逐音时钟和事件优先级 |
 | 最终流程与阶段 | src/sdd/mapping_audition.py；src/sdd/association_check.py；src/sdd/performance.py | F1 已从现有入口 --performance 调用统一音乐引擎；校准、关联建立和演出阶段待 F2/F7 接入 |
 | OSC 与接收 | src/sonification/protocol.py；sound/eeg_organism_v2_receiver.scd；sound/music_audition_control.scd | 明确参与者目标、会话、控制序号、事件 ID 与新鲜度；扩展双人路由，不把 A/B bank 当参与者 |
@@ -63,6 +63,8 @@
 
 官方 GUI 的 source_id 可相同，可用 `--stream-name-a/b` 指定 A/B，并可与 source_id 联合筛选。诊断模式固定到已解析的 outlet；上游重建 outlet 后需重新运行采集命令。GUI 暂停/恢复已实测。拔掉 A 的 USB dongle 时 B 继续收样，A 插回后手动恢复失败。详见 F2 分项说明。
 
+同日操作核对修正：官方 GUI 的 source_id 可相同，已支持 `--stream-name-a/b`（可与 source_id 联合筛选）。诊断模式固定到已解析的 outlet，不自动恢复到其他同 ID 发布端；上游重建 outlet 后需重新运行采集命令。暂停送样本与拔插 dongle/重建发布端分开验收，后者尚未实测。详见 F2 分项说明。
+
 对应：IN-01/02/03、ST-01/02/03/04、CAL-01/02、RT-01/02。
 
 - 每人独立八通道流、处理器、时钟映射和质量状态；持续收集必要原始数据。
@@ -77,11 +79,11 @@
 
 ### F3 — 能量概率、咬肌 speed 与三个音乐时钟
 
-状态：待实现。
+状态：有效能量抽选及咬肌 speed 的三个独立时钟已实现。复用 CH8 的个人放松/活动校准；新增手动、原始录音重算及实时 speed 检查。真人六路 EEG 基线与整场阶段接入仍待完成，speed 检查使用等概率 EEG 来隔离速度作用。
 
 对应：SEL-01/02/03、SPD-01/02/03、B-01/02/03、RT-03。
 
-- 构建仅使用有效 EEG 候选的稳定概率计算，保存随机种子和实际抽选。
+- 已实现：只接收 A/B 各自 CH1–CH6 已归一化能量与布尔有效掩码；先掩码再做稳定 softmax，合法零值保留，空集合不抽样。使用独立的 A/B 随机流，记录公共种子、概率和实际选中通道。覆盖 SEL-01 的抽选段、SEL-03、SEL-02 的候选隔离；不含真人基线或咬肌 speed。
 - A 使用咬肌驱动的 0.125–0.5 次/秒选弦时钟。
 - B 使用咬肌驱动的 1.25–5 音/秒逐音时钟，同时维护固定五秒的选组时钟。
 - B 概率依据每 0.3 秒刷新；不要在刷新时发新音、抽组或重置时钟。
@@ -93,6 +95,23 @@
 验收：同一领先 EEG 通道下其他有效组仍可被选中；无效候选不会被选中；相同 EEG 下改变 jaw 只改变对应 speed；B 五秒选组周期不随 jaw 变化；数据刷新与音符发生可分别观察。
 
 必要软件验证：可控时钟验证三种周期、途中换组和停顿恢复；固定种子验证候选路由与复现，不用随机样本数量冒充艺术听感。
+
+**首项独立验收**：从仓库根目录运行同一个演奏入口；不启动 LSL，不读真人 raw。回放只用 F1 已有的抽选机会（A 0.03/4.04 秒、B 0.04/12.04 秒），不是 F3 的正式选择或数据刷新时钟。
+
+```powershell
+python -m src.sdd.mapping_audition --performance --mode replay --session config/performance_selection_fixture.json --render-performance
+```
+
+输出 `reports/sdd_v1/f3_selection/{before.wav,after.wav,input.json,manifest.json}`。种子 8 下，CH1 一直是最高的有效能量，A 抽到 CH1→CH2，B 抽到 CH1→CH5；更高但无效的 A CH3 / B CH4 权重为 0，恢复有效的 CH6 即使为 0 也重新进入候选。没有首次有效抽选的声部不发音；已选组后的整路失效策略仍归 F6。
+
+前后使用相同 Winter 合成器、固定普通明亮度、增益、空间、包络和逐音时点；随抽选改变的只有音组。保持播放音量一致，在两版同一秒点对听：
+
+| 听哪段 | 判断什么 |
+| --- | --- |
+| 6.2–7.8 秒（A） | 4.04 秒已换组，听持续低弦是否从 D3 起的和弦变为 C3 起的和弦，改后留意 E4；不是一次亮度或速度切换 |
+| 13.2–15.4 秒（B） | 12.04 秒抽组，12.64 秒下一音才生效；比较 E5→G5 与 G4→D5，音符间隔仍为 1.4 秒 |
+
+首项历史验证：6 项新增、96 项全量测试通过（UDP 回环在沙箱外通过）。原对照 WAV 已按作者要求删除，合成 fixture 与测试保留。当前咬肌 speed 复用 CH8 因果处理和个人校准，A/B 时钟与 B 五秒抽组、0.3 秒概率刷新已接入 PerformanceScheduler；102 项测试通过，真实 CH8 raw 重算和合成实时音频链路通过。B 音符槽位为 36，覆盖 5 音/秒及现有 release 的重叠。手动速度对照及实时/重放命令见操作指南末节。下一项是将 F2 的个人 EEG 基线和正式阶段接到同一调度器，再做双人佩戴验收；speed 检查当前固定 EEG 概率。
 
 ### F4 — Alpha 两态 brightness
 
@@ -115,31 +134,36 @@
 
 ### F5 — A drift、B tremble 与优先级
 
-状态：A drift 已接入现有演奏入口的 CH7 录音重放。B tremble 待实现。
+状态：A drift 已接入现有演奏入口，从原始 EEG 和 CH7 重算 F3 选组与眨眼。B tremble 待实现。
 
 对应：EVT-01、EVT-A1/A2/A3/A4/A5/A6、EVT-B1/B2、ST-01。
 
 | 可独立验收功能 | 对应需求 | 验收方式与状态 |
 | --- | --- | --- |
-| A drift 与优先级 | EVT-01、EVT-A1–A6、ST-01 的事件门控 | 重放 CH7，核对阈值候选、五格往返、独立尾音、A 待用目标和 B 逐音。软件、离线渲染和本机实时重放均已验证。现场眨眼检测与扬声器听感待验收。 |
+| A drift 与优先级 | EVT-01、EVT-A1–A6、ST-01/02、SEL-01/03 | 同源重算选组、五格往返和独立尾音。用合成双路测试核对 A 暂缓期间 B 逐音与选组连续。现场眨眼检测与扬声器听感待验收。 |
 | B tremble | EVT-B1/B2 | 从 B 当前单音下行至本组最近的可用音，短交叉淡化后返回。核对下一音边界和音组连续性。待实现。 |
 
 #### A drift 重放验收
 
-从项目根目录运行。`--session` 指向已有且包含 CH7 校准与验证记录的目录，以下命令使用主工作目录保存的录音。省略 `--render-performance` 可实时播放改后版本。
+从项目根目录运行。`--session` 指向含原始八列、安静基线与 CH7 校准标记的 A 录音。省略 `--render-performance` 可实时播放。
 
 ```powershell
-python -m src.sdd.mapping_audition --performance --mode replay --session 'D:/sdd-sonification/reports/sdd_v1/live_sessions/blink_live_retry01' --start 20.44 --duration 7.5 --render-performance
+python -m src.sdd.mapping_audition --performance --mode replay --parts A --session 'D:/sdd-sonification/reports/sdd_v1/live_sessions/blink_live_retry01' --start 20.44 --duration 7.5 --render-performance
 ```
 
-输出在 `reports/dev/f5_drift/`。两版使用同一 CH7 片段和相同的音组、B 音序与速度、明暗请求、混响与输出电平。`before.wav` 与改动前版本的采样逐点相同。`input.json` 记录候选及拒绝原因、每格的 MIDI、调度时刻、release 起点和实际应用的待用目标。
+输出默认在 `reports/dev/f5_f3_replay/`。`before.wav` 和 `after.wav` 用同一 raw 片段、种子 8、F3 音组、普通频谱、包络和空间参数。`after.wav` 启用 A drift。旧试听只重算 CH7，和弦由 F1 的固定诊断时间线提供。
 
-- **17.8–19.5 秒**听 A 的齐奏由顶部下行到中段再原路返回。17.840 秒开始、18.090 秒到中段、18.340 秒回顶部。18.04 秒发出的变亮请求等到返回后才应用。B 的高音继续。
-- **22.35–24.0 秒**在相同明暗下对比第二次往返。22.941 秒返回后，留意较低的前格尾音是否还在衰减。第二次候选来自录音的间隔段，尚无动作真值。
+先用约 **9.82–20.09 秒**的本人安静段估计各通道 5/95 分位，并限幅归一化。如重放开始时有效候选未就绪，等待首次有效抽选。此次 CH1–4 为平线，P3/P4 各有 4 个不重叠有效基线窗。首次两通道都高于各自的 95 分位，概率各为 0.5，抽到 P3 的 G2/D3/A3/C4。旧试听片段的固定和弦为 D3/A3/C4/G4。此录音只有 A，CH8 未标注个人校准，A 以 0.125 次/秒的下限驱动选弦时钟。
+
+- **0.8–1.7 秒**听新和弦里的低 G2。对比旧固定和弦时，保持普通亮度、A 独奏和其他合成参数一致。
+- **1.840–2.340 秒**听 A 齐奏下行并返回。2.090 秒到中段；随后在 2.34–3.5 秒听前格的释放尾音。用同目录的 `before.wav` 对听无手势的 A。
+- **6.441–6.941 秒**听第二次往返。第二次候选来自录音的间隔段，尚无动作真值。
+
+`input.json` 保存原始记录指纹、候选能量、有效性、随机抽选、每格 MIDI、调度时刻、release 起点和待用目标。F4 预演仍用独立的 `--alpha-association` 重放。
 
 首版使用五个起音时刻，按配置将顶部一音、两音各降一个八度，返程沿原排列。每格用 40 ms 起音和原 pad 的 6 秒 release。若 A 在返回时换弦，返回格至少发声 80 ms，新和弦仍在返回时刻启动。每格音高在起音时写入独立节点，释放完成后节点自回收。按每 0.5 秒最多五格估算，6 秒的释放窗内约有 60 组，另计短持音与边界起音。候选检测沿用录音自己的 EOG 校准和质量规则，手势 0.5 秒的锁定单独计时。
 
-96 项测试通过。前后 WAV 均为 48 kHz 双声道、无削波、末尾静音。实时日志记录了 10 个 drift 节点的起音与回收，第一趟首尾节点通知相隔 0.499 秒。15 次连续手势的离线压力测试覆盖约 62 组同时发声或释放的和弦，峰值 0.092。节点通知是服务器观测，身体动作到扬声器的延迟待实测。
+116 项自动测试通过。前后 WAV 均为 48 kHz 双声道、无削波、尾部静音，首次 drift 前逐采样一致。固定旧和弦的对照只改变了音高指令。F4 预演用同一 raw 片段与 `main` 对照，控制指令和两版 WAV 逐采样一致。实时重放正常结束，SuperCollider 记录 10 个 drift 节点的起音及释放。连续 15 次手势的调度测试覆盖 60 组以上重叠和弦及 B 指令隔离。现场传感器链路、扬声器听感和端到端延迟待验收。
 
 #### 实施步骤
 
@@ -210,7 +234,7 @@ python -m src.sdd.mapping_audition --performance --mode replay --session 'D:/sdd
 | F0 需求与方案 | 完成 | 本文与 REQUIREMENTS.md；已纳入本轮最新回复 |
 | F1 双声部基础 | 实现/软件与音频验证通过，待试听 | performance.py、performance.json、现有核心；[验收与命令](F1_ACCEPTANCE.md) |
 | F2 双人采集/校准/阶段 | 双路采集/重放通过；USB 插回恢复暂缓；三轮标注和样本检查通过合成测试，真人及阶段接入待做 | duet_acquisition.py、duet_calibration.py；[验收与命令](F2_ACCEPTANCE.md) |
-| F3 概率与时钟 | 待实现 | 无 |
+| F3 概率与时钟 | 抽选、咬肌速率与三个时钟软件通过；真人完整演出及听感待验 | performance.py 中 PerformanceScheduler、RateClock；见操作指南 |
 | F4 alpha 两态 | 单人预演重放、两态和频谱验证通过；待作者试听及 F2 实时校准/演出切换 | `alpha_brightness.py`、`alpha_association.py`；[验收与命令](F4_ACCEPTANCE.md) |
 | F5 音高事件 | A drift 重放已通过软件、离线与本机实时验证，B tremble 待实现 | performance.py、performance_winter.scd、performance.json |
 | F6 无效与恢复 | 待实现 | 无 |

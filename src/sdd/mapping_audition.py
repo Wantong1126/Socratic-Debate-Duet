@@ -718,7 +718,7 @@ def main(argv=None):
     parser.add_argument('--candidate', choices=CANDIDATES, default='colour')
     parser.add_argument('--input', choices=EnergyProcessor.INPUTS, default='f3_energy',
         help='f3_energy (existing) or posterior_alpha (P3/P4 absolute 8-13 Hz power)')
-    parser.add_argument('--session', type=Path)
+    parser.add_argument('--session', type=Path, help='recording directory or a performance selection fixture JSON')
     parser.add_argument('--start', type=float,
         help='replay start in seconds; association replay uses time since the first recorded raw sample')
     parser.add_argument('--duration', type=float, help='replay duration in seconds from --start')
@@ -753,12 +753,17 @@ def main(argv=None):
     parser.add_argument('--check-seconds', type=float, help='per-check manual demonstration duration (default 24s)')
     parser.add_argument('--montage', type=Path, help='confirmed actual live enabled channels/electrode positions/reference/bias JSON')
     args = parser.parse_args(argv)
+    jaw_speed = args.association_check == 'jaw'
     if args.calibrate_participant and (not args.acquire_only or args.mode != 'live'):
         parser.error('--calibrate-participant requires --performance --acquire-only --mode live')
     if args.compare_alpha and not (args.alpha_association and args.render_performance):
         parser.error('--compare-alpha requires --alpha-association and --render-performance')
-    if args.alpha_association and not args.performance:
-        parser.error('--alpha-association requires --performance')
+    if args.alpha_association and (not args.performance or args.association_check):
+        parser.error('--alpha-association requires --performance and its own replay')
+    if jaw_speed:
+        args.performance = True
+        if args.check_output is not None:
+            args.performance_output = args.check_output
     if args.acquire_only:
         if not args.performance or args.association_check or args.alpha_association or args.render_performance or args.actions or args.render_all or args.invitation or args.inspect:
             parser.error('--acquire-only requires --performance and cannot combine with music diagnostics')
@@ -770,16 +775,21 @@ def main(argv=None):
         except (ValueError, RuntimeError) as exc:
             parser.error(str(exc))
         return
-    if args.source_id_a or args.source_id_b or args.stream_name_a or args.stream_name_b or args.acquisition_output:
-        parser.error('participant stream selectors and --acquisition-output require --acquire-only')
+    if args.acquisition_output:
+        parser.error('--acquisition-output requires --acquire-only')
+    if (args.source_id_a or args.source_id_b or args.stream_name_a or args.stream_name_b) and not (jaw_speed and args.mode == 'live'):
+        parser.error('participant stream selectors require --acquire-only or a live jaw speed check')
     if args.performance:
-        if args.mode == 'live' or args.association_check or args.render_all or args.invitation or args.actions or args.inspect:
-            parser.error('--performance music uses --mode manual or --mode replay')
+        if ((args.mode == 'live' and not jaw_speed) or (args.association_check and not jaw_speed)
+                or args.render_all or args.invitation or args.actions or args.inspect):
+            parser.error('--performance uses manual or replay for music, and live for jaw speed checks')
+        if args.mode == 'live' and args.render_performance:
+            parser.error('--render-performance is for manual or replay')
         if args.alpha_association and (args.mode != 'replay' or args.parts == 'B' or args.alpha_check_output):
             parser.error('--alpha-association uses --mode replay --session MARKED_RAW and only the sustained A pad')
         if args.mode == 'replay' and not args.session:
             parser.error('--performance --mode replay requires --session')
-        if args.mode == 'manual' and (args.session or args.start is not None or args.duration is not None):
+        if args.mode == 'manual' and (args.session or args.start is not None or (args.duration is not None and not jaw_speed)):
             parser.error('--session, --start and --duration apply to performance replay')
         from .performance import run_performance
         try:

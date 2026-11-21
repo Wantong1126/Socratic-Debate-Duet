@@ -16,7 +16,7 @@ import numpy as np
 from src.eeg_control_session import ControlSession
 from .association_features import channel_quality
 from .audition_features import posterior_alpha_powers
-from .duet_calibration import EyeCalibration
+from .duet_calibration import EyeCalibration, energy_baseline
 from .replay_source import ReplaySource
 from .session_recorder import SessionRecorder
 
@@ -24,7 +24,7 @@ ROLES = ('F3', 'F4', 'C3', 'C4', 'P3', 'P4', 'vertical_EOG', 'jaw_EMG')
 
 
 class ParticipantInput:
-    def __init__(self, participant, config, rate, calibration=None):
+    def __init__(self, participant, config, rate, calibration=None, *, on_feature=None):
         if participant not in ('A', 'B') or not np.isfinite(rate) or not 80 < rate <= 2000:
             raise ValueError('participant A/B and supported sample rate required')
         self.participant, self.config, self.rate = participant, config, rate
@@ -33,6 +33,7 @@ class ParticipantInput:
         self.sample_count = self.resets = 0
         self.raw_count = 0
         self.calibration = calibration
+        self.on_feature = on_feature
         self.reason = 'waiting_for_samples'
         self._reset()
 
@@ -66,6 +67,8 @@ class ParticipantInput:
         self.latest['observed_rate_hz'] = observed
         self.latest['timing_quality'] = ('' if abs(observed/self.rate-1) <=
             a['arrival_rate_tolerance'] else 'sample_rate_mismatch')
+        if self.on_feature is not None:
+            self.on_feature(self.times[0], self.latest)
         if self.calibration and self.calibration.started is not None:
             alpha = np.mean(posterior_alpha_powers(np.asarray(self.processor.feature_buffer), self.rate, a))
             self.calibration.observe(self.times[0], at, self.raw_indices[0], self.raw_indices[-1]+1,
@@ -110,6 +113,68 @@ class ParticipantInput:
         return dict(participant_id=self.participant, reason=reason,
             sample_age_seconds=age, samples=self.sample_count, resets=self.resets,
             feature=self.latest)
+
+
+def replay_energy(source, baseline_start, baseline_end, end):
+    """Recompute A's six energies with the F2 input processor and a marked quiet baseline."""
+    saved = source.metadata['config']
+    # This recording supplies a settled quiet span. The legacy 30-second UI
+    # delay would skip it. Only complete windows within the labelled span fit.
+    config = dict(saved, analysis=dict(saved['analysis'], warmup_seconds=0))
+    windows = []
+
+    def collect(start, feature):
+        at = feature['sampled_at']
+        energy = [None if feature['timing_quality'] or feature['quality'][role] or not np.isfinite(value)
+                  else float(value) for role, value in zip(ROLES, feature['energy_uv2'])]
+        windows.append((start, at, energy))
+
+    participant = ParticipantInput('A', config, source.sample_rate, on_feature=collect)
+    stop = int(np.searchsorted(source.relative, end))
+    raw_times = source.original_lsl-source.sample_clock_origin
+    index = 0
+    for row in source.rows:
+        if row['kind'] != 'raw':
+            continue
+        data = row['data']
+        next_index = min(stop, index+len(data['samples']))
+        stamps = raw_times[index:next_index]
+        if data.get('acquisition_quality', {}).get('accepted', True) and np.isfinite(stamps).all():
+            participant.add(source.samples[index:next_index], stamps)
+        elif participant.last_sample is not None:
+            at = float(source.relative[index])
+            windows.append((at, at, [None]*6))
+            participant = ParticipantInput('A', config, source.sample_rate, on_feature=collect)
+        index = next_index
+        if index >= stop:
+            break
+
+    baselines = {}
+    for channel, role in enumerate(ROLES[:6]):
+        usable = []
+        next_start = baseline_start
+        for start, at, energies in windows:
+            value = energies[channel]
+            if next_start <= start and at < baseline_end and value is not None and value > 0:
+                usable.append(value)
+                next_start = at
+        result = (energy_baseline(usable) if len(usable) >= EyeCalibration.minimum_windows
+                  else dict(reason='insufficient_quiet_windows'))
+        baselines[role] = dict(result, windows=len(usable))
+
+    frames = []
+    for _, at, powers in windows:
+        if at < baseline_end:
+            continue
+        energy = []
+        for value, bounds in zip(powers, baselines.values()):
+            if value is None or 'reason' in bounds:
+                energy.append(None)
+            else:
+                low, high = bounds['p05_uv2'], bounds['p95_uv2']
+                energy.append(min(1., max(0., (value-low)/(high-low))))
+        frames.append(dict(t=at, energy=energy, valid=[x is not None for x in energy]))
+    return sorted(frames, key=lambda frame: frame['t']), baselines
 
 
 def connect_inputs(bindings, *, clock=time.monotonic):

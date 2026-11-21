@@ -97,6 +97,8 @@
     "minimum_valid_seconds": 3,
     "minimum_separation_ratio": 1.25
   },
+  "selection_beta": 2.0,
+  "speed": {"A": [0.125, 0.5], "B": [1.25, 5.0], "smoothing_seconds": 0.25},
   "note_interval_seconds": 1.4,
   "chord_crossfade_seconds": 2.5,
   "note_crossfade_seconds": 0.04,

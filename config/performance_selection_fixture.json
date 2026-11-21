@@ -1,0 +1,14 @@
+{
+  "kind": "performance_selection_fixture",
+  "seed": 8,
+  "checkpoints": {
+    "A": {
+      "initial": {"energy": [1, 0.9, 8, null, null, 0], "valid": [true, true, false, false, false, false]},
+      "switch": {"energy": [1, 0.9, 8, null, null, 0], "valid": [true, true, false, false, false, true]}
+    },
+    "B": {
+      "initial": {"energy": [1, null, null, 9, 0.9, 0], "valid": [true, false, false, false, true, false]},
+      "switch": {"energy": [1, null, null, 9, 0.9, 0], "valid": [true, false, false, false, true, true]}
+    }
+  }
+}
