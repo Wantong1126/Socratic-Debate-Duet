@@ -104,6 +104,11 @@
   "note_crossfade_seconds": 0.04,
   "note_attack_seconds": 0.8,
   "note_release_seconds": 5,
+  "blink": {
+    "a_attack_seconds": 0.02,
+    "b_duration_seconds": 0.12,
+    "b_crossfade_seconds": 0.02
+  },
   "frequency_range_hz": [
     40,
     1400

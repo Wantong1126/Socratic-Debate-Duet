@@ -733,6 +733,7 @@ def main(argv=None):
     parser.add_argument('--acquire-only', action='store_true', help='F2 silent participant input/recording check in the performance system')
     parser.add_argument('--calibrate-participant', choices=('A', 'B'), help='text-only three-round live eye calibration for one participant')
     parser.add_argument('--alpha-association', action='store_true', help='F4 pre-performance replay from a marked participant-A raw recording')
+    parser.add_argument('--blink-acceptance', action='store_true', help='render the three F5 WAVs with timed manual blink events')
     parser.add_argument('--compare-alpha', action='store_true', help='render the legacy continuous alpha mapping with the same pad, chord and endpoints')
     parser.add_argument('--source-id-a', help='explicit participant A LSL source_id')
     parser.add_argument('--source-id-b', help='explicit participant B LSL source_id')
@@ -755,6 +756,9 @@ def main(argv=None):
     parser.add_argument('--montage', type=Path, help='confirmed actual live enabled channels/electrode positions/reference/bias JSON')
     args = parser.parse_args(argv)
     jaw_speed = args.association_check == 'jaw'
+    if args.blink_acceptance and (not args.performance or args.mode != 'manual' or not args.render_performance
+            or args.alpha_association or args.association_check or args.acquire_only or args.parts != 'duet'):
+        parser.error('--blink-acceptance requires --performance --mode manual --render-performance')
     if args.calibrate_participant and (not args.acquire_only or args.mode != 'live'):
         parser.error('--calibrate-participant requires --performance --acquire-only --mode live')
     if args.compare_alpha and not (args.alpha_association and args.render_performance):

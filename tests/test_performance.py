@@ -1,10 +1,11 @@
 import copy
+from collections import Counter
 import json
 import math
 from pathlib import Path
 import unittest
 
-from src.sdd.performance import (PerformanceEngine, diagnostic_score,
+from src.sdd.performance import (PerformanceEngine, blink_acceptance, diagnostic_score, drift_route,
                                  energy_probabilities, load_performance_config,
                                  selection_replay, PerformanceScheduler, RateClock, speed_score)
 from src.sdd.music_mapping import hz
@@ -71,6 +72,131 @@ class PerformanceTests(unittest.TestCase):
         self.assertEqual(message, ['n_setn', 1000, 'musicGroups', 4,
                                    *self.config['brightness_bright']])
 
+
+
+class BlinkTests(unittest.TestCase):
+    def setUp(self):
+        self.config = load_performance_config()
+        self.config['note_interval_seconds'] = .8
+        self.engine = PerformanceEngine(self.config)
+
+    def blink(self, role, event_id, at, *, onset=None, confirmed=None, valid=True):
+        return self.engine.accept_blink(role, dict(event_id=event_id, t=at if confirmed is None else confirmed,
+            onset_t=at-.01 if onset is None else onset, valid=valid, reason='' if valid else 'quality'), at)
+
+    def test_exact_guide_route_and_pitch_classes_for_every_chord(self):
+        self.assertEqual(drift_route(self.config['groups_A'][0]), [
+            [45,52,55,60], [43,45,48,52], [40,43,45,48], [43,45,48,52], [45,52,55,60]])
+        doubled = [45, 52, 57, 60]
+        for chord in [*self.config['groups_A'], doubled]:
+            with self.subTest(chord=chord):
+                route = drift_route(chord)
+                self.assertEqual(route, route[::-1])
+                self.assertEqual(route[0], chord)
+                self.assertGreater(min(route[0]), min(route[1]))
+                self.assertGreater(min(route[1]), min(route[2]))
+                for step in route:
+                    self.assertEqual(Counter(n % 12 for n in step), Counter(n % 12 for n in chord))
+
+    def test_a_queues_latest_target_and_b_keeps_playing(self):
+        self.engine.emit_voicing('A', .02)
+        self.engine.set_performance(True, .03)
+        self.engine.advance(.04)
+        score = self.blink('A', 'first', .75)
+        event = self.engine.blinks[-1]
+        self.assertEqual([row['at'] for row in event['steps']], [.75,.875,1.,1.125,1.25])
+        self.assertEqual([row['released_at'] for row in event['steps'][:-1]], [.875,1.,1.125,1.25])
+        for voice in event['steps']:
+            self.assertIn([voice['at'], ['n_setn', voice['node'], 'frequencies', 6,
+                        *map(hz, voice['midi']), 65.41, 65.41]], score)
+        self.assertEqual(self.engine.set_group('A', 2, .8), [])
+        b_note = self.engine.advance(.84)
+        self.assertEqual(b_note[0][1][4], hz(72))
+        self.assertTrue(all(msg[1] == 1001 for _, msg in b_note))
+        self.assertEqual(self.engine.set_brightness('A', 'bright', 1.1), [])
+        self.assertEqual(self.engine.set_group('A', 3, 1.25), [])
+        self.assertEqual(self.engine.states['A'].group, 0)
+        resumed = self.engine.advance(1.25)
+        self.assertEqual(event['applied_target'], dict(group=3, brightness='bright', at=1.25))
+        self.assertEqual(event['steps'][-1]['midi'], self.config['groups_A'][0])
+        self.assertIn([1.29, ['n_set', event['steps'][-1]['node'], 'gate', 0]], resumed)
+        self.assertEqual(self.engine.states['A'].group, 3)
+
+    def test_rejects_previous_phase_duplicate_stale_and_refractory(self):
+        self.engine.emit_voicing('A', .01)
+        self.assertEqual(self.blink('A', 'pre', .45), [])
+        self.engine.set_performance(True, .5)
+        self.assertEqual(self.blink('A', 'crossing', .55, onset=.49), [])
+        self.assertEqual(self.blink('A', 'bad', .6, valid=False), [])
+        self.assertEqual(self.blink('A', 'late', 1.8, onset=.6, confirmed=.7), [])
+        self.assertTrue(self.blink('A', 'first', 2.))
+        self.assertEqual(self.blink('A', 'first', 2.1), [])
+        self.assertEqual(self.blink('A', 'second', 2.49), [])
+        self.assertTrue(self.blink('A', 'third', 2.5))
+        self.assertEqual(self.blink('A', 'second', 3.2), [])
+        self.assertEqual([event['reason'] for event in self.engine.blinks], [
+            'outside_performance', 'outside_performance', 'quality', 'stale_or_invalid_time', '',
+            'duplicate', 'refractory', '', 'duplicate'])
+
+    def test_b_uses_the_sounding_note_group_and_returns_before_next_note(self):
+        self.engine.set_performance(True, 0.)
+        for at in (0., .8, 1.6):
+            self.engine.advance(at)
+        self.engine.set_group('B', 3, 2.2)
+        commands = self.blink('B', 'B1', 2.35)
+        event = self.engine.blinks[-1]
+        self.assertEqual(event['midi'], [76, 72, 76])
+        self.assertEqual(event['group'], 0)
+        self.assertEqual(commands, [[2.35, ['n_set', 1001, 'trembleFrequency', hz(72),
+                                            'trembleDuration', .12, 'trembleFade', .02, 'trembleTrigger', 1]]])
+        self.assertEqual(self.engine.advance(2.4), [])
+        self.assertEqual(self.blink('B', 'B2', 2.4), [])
+        self.assertEqual(self.engine.blinks[-1]['reason'], 'refractory')
+        self.assertEqual(self.engine.advance(event['returns_at'])[0][1][4], hz(76))
+        self.assertEqual(self.engine.states['B'].group, 3)
+        self.assertEqual(self.engine.states['B'].note_position, 1)
+
+    def test_b_wraps_below_lowest_chord_tone_and_respects_range(self):
+        self.engine.set_performance(True, 0.)
+        self.engine.advance(.05)
+        self.assertTrue(self.blink('B', 'low', .3))
+        self.assertEqual(self.engine.blinks[-1]['midi'], [69,67,69])
+        self.config['frequency_range_hz'] = [430,1400]
+        self.assertEqual(self.blink('B', 'out-of-range', .6), [])
+        self.assertEqual(self.engine.blinks[-1]['reason'], 'neighbor_outside_range')
+
+    def test_b_prefers_the_lower_note_already_in_its_voicing(self):
+        self.engine.set_performance(True, 0.)
+        self.engine.set_group('B', 5, 0.)  # A4, E5, G5, C6
+        self.engine.advance(0.)
+        self.engine.advance(.8)
+        self.assertTrue(self.blink('B', 'middle', .95))
+        self.assertEqual(self.engine.blinks[-1]['midi'], [76,69,76])
+
+    def test_dense_a_events_never_reuse_releasing_voice_nodes(self):
+        self.engine.emit_voicing('A', .03)
+        self.engine.set_performance(True, .04)
+        score = []
+        for index in range(15):
+            score += self.blink('A', index, 1+index*.5)
+        score += self.engine.release_drift_voice(8.1, stopping=True)
+        voices = [row for event in self.engine.blinks for row in event['steps']]
+        self.assertEqual(len({v['node'] for v in voices}), 75)
+        self.assertGreater(sum(v['at'] <= 7.5 < v['released_at']+6 for v in voices), 60)
+        for voice in voices:
+            writes = [at for at, msg in score if msg[:3] == ['n_setn', voice['node'], 'frequencies']]
+            self.assertEqual(writes, [voice['at']])
+
+    def test_acceptance_scores_use_two_groups_and_include_b_notes_during_a_drift(self):
+        scores, trace = blink_acceptance(load_performance_config())
+        self.assertEqual(list(scores), ['A_drift', 'B_tremble', 'AB_blink'])
+        for events in trace['events'].values():
+            self.assertEqual({event['group'] for event in events}, {0, 3})
+            self.assertTrue(all(e['source'] == 'manual' for e in events))
+        ab_notes = [at for at, msg in scores['AB_blink']
+                    if msg[:2] == ['n_set', 1001] and msg[-2:] == ['noteTrigger', 1]]
+        self.assertIn(4.24, ab_notes)
+        self.assertIn(11.24, ab_notes)
 
 
 class SpeedTests(unittest.TestCase):

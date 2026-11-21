@@ -134,7 +134,7 @@ python -m src.sdd.mapping_audition --performance --mode replay --session config/
 
 ### F5 — A drift、B tremble 与优先级
 
-状态：待实现。
+状态：A drift 和 B tremble 已通过自动检查及手动事件的 Winter WAV 渲染，待作者试听和真人检测验收。
 
 对应：EVT-01、EVT-A1/A2/A3/A4/A5/A6、EVT-B1/B2、ST-01。
 
@@ -193,6 +193,18 @@ F5 的输出必须包含以下三个实际 WAV 文件及可点击路径，不能
 
 验收重点是实际听见 A 的整组下行/回返和 B 的单音下探/回返。软件检查只覆盖音符属于当前和弦、时序/返回、去重、A 优先级和尾音保留等关键行为；音频生成不等于作者已经认可听感，也不等于真人检测准确性通过。
 
+#### 试听记录
+
+使用 `python -m src.sdd.mapping_audition --performance --mode manual --blink-acceptance --render-performance`，通过同一个 `PerformanceEngine` 显式设置音组、输入手动事件。三份本机 WAV 位于 `reports/sdd_v1/f5_acceptance/guide_6ead151/`。8.00 秒从配置的第 1 组切到第 4 组，B 在下一正常音采用新组。16.24 秒停止新增演奏，保留约 24 秒的收尾。
+
+| 文件 | WAV 秒点与音符 |
+| --- | --- |
+| `A_drift.wav` | 4.00–4.50 秒的最低音为 A2→G2→E2→G2→A2。11.00–11.50 秒为 E3→D3→A2→D3→E3。两次均为五次整组齐奏。 |
+| `B_tremble.wav` | 3.75–3.87 秒 E5→C5→E5，9.76–9.88 秒 E5→D5→E5。第二次返回后接续正常音序。 |
+| `AB_blink.wav` | A 在 4.00–4.50 和 11.00–11.50 秒做相同的整组动作，B 在 4.24 和 11.24 秒照常发新音。B 在 6.60–6.72 秒做 A4→G4→A4，9.52–9.64 秒做 E5→D5→E5。 |
+
+A 事件起音 20 ms，各格用 Winter A 的 6 秒 release。B 在当前音的包络内用两次 20 ms 交叉淡化，整段约 120 ms。WAV 为 48 kHz 双声道，峰值低于削波，末尾 0.3 秒静音。已用频谱核对低音与 B 邻音。120 项自动测试通过，F1 诊断和 F4 预演对照与 `main` 的 WAV 逐采样一致。
+
 ### F6 — 局部无效、保持、静音与恢复
 
 状态：待实现。
@@ -247,7 +259,7 @@ F5 的输出必须包含以下三个实际 WAV 文件及可点击路径，不能
 | F2 双人采集/校准/阶段 | 双路采集/重放通过；USB 插回恢复暂缓；三轮标注和样本检查通过合成测试，真人及阶段接入待做 | duet_acquisition.py、duet_calibration.py；[验收与命令](F2_ACCEPTANCE.md) |
 | F3 概率与时钟 | 抽选、咬肌速率与三个时钟软件通过；真人完整演出及听感待验 | performance.py 中 PerformanceScheduler、RateClock；见操作指南 |
 | F4 alpha 两态 | 单人预演重放、两态和频谱验证通过；待作者试听及 F2 实时校准/演出切换 | `alpha_brightness.py`、`alpha_association.py`；[验收与命令](F4_ACCEPTANCE.md) |
-| F5 音高事件 | 待实现 | 无 |
+| F5 音高事件 | A/B 手动事件及 WAV 已验证，待试听与真人检测 | `performance.py`、`performance_winter.scd`；见本节试听记录 |
 | F6 无效与恢复 | 待实现 | 无 |
 | F7 集成与双人验收 | 待实现 | 无 |
 
