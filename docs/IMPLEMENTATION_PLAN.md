@@ -96,9 +96,11 @@
 
 ### F4 — Alpha 两态 brightness
 
-状态：待实现。
+状态：首项「个人双类校准 → 两态判定 → 固定频谱目标」已接通单人预演重放，软件、离线 WAV 和实时播放入口已验证；扬声器听感待验收。详见 [F4 分项验收](F4_ACCEPTANCE.md)。
 
-对应：AL-01/02/03/04、ST-01/02、CAL-02、RT-01/02。
+2026-11-18：`--performance --alpha-association --mode replay` 复用带标注的 A 原始记录，首对睁/闭标签只作拟合，之后仅以 P3/P4 因果功率判定。使用同一 Winter pad；只在预演路径启用分音权重目标，不用提示控制声音、不触发眨眼、不创建 B 声部。留出的后段已用相同和弦、声部、包络和空间参数渲染连续版与两态版。F2 的三轮手动采集、A/B 实时关联衔接、进入演出时锁回普通态仍未接通。
+
+对应：AL-01/02/03/04、ST-01/02/04、CAL-02、RT-01/02；阶段与现场要求仅验证本分项涉及的路径。
 
 - 替换连续 alpha→brightness 逻辑：本人双类校准→正常/增强状态→固定频谱目标。
 - 使用合理滞回和短证据时间降低抖动；保留未知质量状态。
@@ -209,7 +211,7 @@ python -m src.sdd.mapping_audition --performance --mode replay --session 'D:/sdd
 | F1 双声部基础 | 实现/软件与音频验证通过，待试听 | performance.py、performance.json、现有核心；[验收与命令](F1_ACCEPTANCE.md) |
 | F2 双人采集/校准/阶段 | 双路采集/重放通过；USB 插回恢复暂缓；三轮标注和样本检查通过合成测试，真人及阶段接入待做 | duet_acquisition.py、duet_calibration.py；[验收与命令](F2_ACCEPTANCE.md) |
 | F3 概率与时钟 | 待实现 | 无 |
-| F4 alpha 两态 | 待实现 | 无 |
+| F4 alpha 两态 | 单人预演重放、两态和频谱验证通过；待作者试听及 F2 实时校准/演出切换 | `alpha_brightness.py`、`alpha_association.py`；[验收与命令](F4_ACCEPTANCE.md) |
 | F5 音高事件 | A drift 重放已通过软件、离线与本机实时验证，B tremble 待实现 | performance.py、performance_winter.scd、performance.json |
 | F6 无效与恢复 | 待实现 | 无 |
 | F7 集成与双人验收 | 待实现 | 无 |

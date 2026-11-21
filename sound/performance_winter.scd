@@ -1,20 +1,22 @@
 // The drift chords feed A's existing effects from a private stereo bus.
 ~winterDriftBus = 16;
+~winterBasePartials = Array.fill(6, { |index| (index+1) ** -1.65 });
 
-~winterTone = { |pitches, weights, scale|
+~winterTone = { |pitches, weights, scale, partials|
     Mix(pitches.collect { |f, n|
         f = f.clip(40,1400);
         Mix(Array.fill(6, { |i|
             var h = i+1, partial = f*h;
-            SinOsc.ar(partial.min(20000), 0, (h ** -1.65) * (partial < 20000))
+            SinOsc.ar(partial.min(20000), 0, partials[i] * (partial < 20000))
         })) * weights[n] / scale
     })
 };
 
-~winterFilter = { |tone, groups, filterEnv, cutoffHz, resonanceQ|
-    var shade = (groups[1] / groups[0].max(0.18)).clip(1, 5.6);
+~winterShade = { |groups| (groups[1] / groups[0].max(0.18)).clip(1, 5.6) };
+
+~winterFilter = { |tone, filterEnv, cutoffHz, resonanceQ, cutoffGain|
     RLPF.ar(tone, (cutoffHz.clip(500,7500)
-        * (1 + (filterEnv*0.3)) * shade.sqrt).clip(500,7500), resonanceQ.clip(0.7,2).reciprocal)
+        * (1 + (filterEnv*0.3)) * cutoffGain).clip(500,7500), resonanceQ.clip(0.7,2).reciprocal)
 };
 
 // Persistent role synths: immutable pitch per overlapping envelope, shared FX.
@@ -22,15 +24,23 @@
     var isB = role == \B, capacity = if(role == \B) { 32 } { 6 };
     SynthDef(name, { |out=0, gate=1, transportAlive=1, outputTrim=0.42,
         reverbMix=0.4, reverbTime=9, noteAttack=0.8, noteRelease=5,
-        cutoffHz=1800, resonanceQ=1.1, chordAttack=2.5, chordRelease=6, chordHold=1|
+        cutoffHz=1800, resonanceQ=1.1, chordAttack=2.5, chordRelease=6,
+        associationBrightness=0, chordHold=1|
         var bank, frequencies, trigger, counter, voices, dry, feedback, echo, wet, signal;
-        var groups, alive;
+        var groups, shade, alive, brightness, basePartials, brightPartials, partialWeights, cutoffGain;
         bank = NamedControl.kr(\voicingBank, 0);
         frequencies = Select.kr(bank, [
             NamedControl.kr(\voiceFrequenciesA, 65.41!6),
             NamedControl.kr(\voiceFrequenciesB, 65.41!6)
         ]);
         groups = Lag.kr(NamedControl.kr(\musicGroups, [1,1,1,1]), 0.35);
+        shade = ~winterShade.value(groups);
+        brightness = ((shade-1) / ((1/0.18)-1)).clip(0,1) * associationBrightness;
+        basePartials = ~winterBasePartials;
+        brightPartials = [0.65, 0.56, 0.42, 0.30, 0.25, 0.19];
+        partialWeights = basePartials.collect({ |base, index| base + ((brightPartials[index]-base) * brightness) });
+        partialWeights = partialWeights * (basePartials.squared.sum / partialWeights.squared.sum).sqrt;
+        cutoffGain = Select.kr(associationBrightness, [shade.sqrt, 1]);
         trigger = if(isB) { NamedControl.tr(\noteTrigger, 0) } {
             Changed.kr(bank) + Impulse.kr(0)
         } * gate;
@@ -47,8 +57,8 @@
                 if(isB) { noteRelease } { chordRelease }, curve: \sine), holdGate);
             filterEnv = EnvGen.kr(Env([0,1,0.3], [1.2,2.5], \sine), hit);
             count = if(isB) { 1 } { 4 };
-            tone = ~winterTone.value(pitches.keep(count), 1!count, if(isB) { 1 } { 2 });
-            tone = ~winterFilter.value(tone, groups, filterEnv, cutoffHz, resonanceQ);
+            tone = ~winterTone.value(pitches.keep(count), 1!count, if(isB) { 1 } { 2 }, partialWeights);
+            tone = ~winterFilter.value(tone, filterEnv, cutoffHz, resonanceQ, cutoffGain);
             Pan2.ar(tone * env, if(isB) { 0.08 } { (slot%3-1)*0.25 })
         });
         dry = Mix(voices) * if(isB) { 0.009 } { 0.018 };
@@ -74,8 +84,8 @@
         weights = NamedControl.kr(\weights, 0!6);
         groups = Lag.kr(NamedControl.kr(\musicGroups, [1,1,1,1]), 0.35);
         filterEnv = EnvGen.kr(Env([0,1,0.3], [1.2,2.5], \sine));
-        tone = ~winterTone.value(pitches, weights, 2);
-        tone = ~winterFilter.value(tone, groups, filterEnv, cutoffHz, resonanceQ);
+        tone = ~winterTone.value(pitches, weights, 2, ~winterBasePartials);
+        tone = ~winterFilter.value(tone, filterEnv, cutoffHz, resonanceQ, ~winterShade.value(groups).sqrt);
         envelope = EnvGen.kr(Env.adsr(attack, 2, 0.9, release, curve: \sine), gate, doneAction: Done.freeSelf);
         Out.ar(~winterDriftBus, Pan2.ar(tone * envelope * level * 0.018));
     });

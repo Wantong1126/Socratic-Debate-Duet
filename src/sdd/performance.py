@@ -116,6 +116,23 @@ class PerformanceEngine:
         notes = self.config['groups_'+role][state.group]
         return notes if role == 'A' else [notes[state.note_position % len(notes)]]
 
+    def start_voice(self, role, at, *, alpha_association=False):
+        config = self.config
+        message = ['s_new', 'performanceField'+role, self.node(role), 0, 0,
+            'musicEnabled', 1, 'transportAlive', 1, 'masterEnergy', config['master_energy'],
+            'noteMode', int(role == 'B'), 'attack', 2.0 if role == 'A' else .05,
+            'noteAttack', config['note_attack_seconds'], 'noteRelease', config['note_release_seconds'],
+            'cutoffHz', config['roles'][role]['cutoff_hz'],
+            'resonanceQ', config['resonance_q'],
+            'chordAttack', config['roles']['A']['attack_seconds'],
+            'chordRelease', config['roles']['A']['release_seconds'],
+            'voicingCrossfade', config['chord_crossfade_seconds'] if role == 'A' else config['note_crossfade_seconds'],
+            'outputTrim', config['output_trim'], 'reverbMix', config['roles'][role]['reverb_mix'],
+            'reverbTime', config['roles'][role]['reverb_seconds']]
+        if alpha_association:
+            message.extend(['voicingBank', self.states[role].bank, 'associationBrightness', 1])
+        return [at, message]
+
     def emit_voicing(self, role, at, *, resume_chord=False):
         state, node = self.states[role], self.node(role)
         notes = self.voicing(role)
@@ -148,7 +165,7 @@ class PerformanceEngine:
         return result
 
     def set_brightness(self, role, endpoint, at):
-        node = self.node(role)
+        self.node(role)
         if endpoint not in ('normal', 'bright'):
             raise ValueError('unknown brightness endpoint')
         result = self.finish_drift(at) if role == 'A' else []
@@ -156,11 +173,14 @@ class PerformanceEngine:
             self.states[role].pending_target['brightness'] = endpoint
             return result
         self.states[role].brightness = endpoint
-        nodes = [node]
+        weights = self.config['brightness_'+endpoint]
+        result += self.spectrum_target(role, weights, at)
         if role == 'A' and self.held_drift_voice:
-            nodes.append(self.held_drift_voice['node'])
-        return result + [[at, ['n_setn', n, 'musicGroups', 4,
-                               *self.config['brightness_'+endpoint]]] for n in nodes]
+            result.append([at, ['n_setn', self.held_drift_voice['node'], 'musicGroups', 4, *weights]])
+        return result
+
+    def spectrum_target(self, role, weights, at):
+        return [[at, ['n_setn', self.node(role), 'musicGroups', 4, *weights]]]
 
     def set_performance(self, enabled, at):
         self.performance_since = at if enabled else math.inf
@@ -267,17 +287,7 @@ def diagnostic_score(config, parts='duet', *, candidates=(), audit=None):
     engine = PerformanceEngine(config)
     score = []
     for role in ('A', 'B'):
-        score.append([0.01, ['s_new', 'performanceField'+role, engine.node(role), 0, 0,
-            'musicEnabled', 1, 'transportAlive', 1, 'masterEnergy', config['master_energy'],
-            'noteMode', int(role == 'B'), 'attack', 2.0 if role == 'A' else .05,
-            'noteAttack', config['note_attack_seconds'], 'noteRelease', config['note_release_seconds'],
-            'cutoffHz', config['roles'][role]['cutoff_hz'],
-            'resonanceQ', config['resonance_q'],
-            'chordAttack', config['roles']['A']['attack_seconds'],
-            'chordRelease', config['roles']['A']['release_seconds'],
-            'voicingCrossfade', config['chord_crossfade_seconds'] if role == 'A' else config['note_crossfade_seconds'],
-            'outputTrim', config['output_trim'], 'reverbMix', config['roles'][role]['reverb_mix'],
-            'reverbTime', config['roles'][role]['reverb_seconds']]])
+        score.append(engine.start_voice(role, .01))
         score += engine.set_brightness(role, 'normal', .02)
     score += engine.emit_voicing('A', .03)
     ticks = {round(.04 + step*.1, 5): step for step in range(240)}
@@ -354,29 +364,40 @@ thisProcess.interpreter.executeFile(root +/+ "sound/performance_winter.scd");
 def run_performance(args):
     from .mapping_audition import find_sclang, receiver_port_candidates
     c = load_performance_config(args.performance_config)
-    replay = args.mode == 'replay'
-    candidates, source = [], dict(source='fixed synthetic music controls; no EEG')
-    if replay:
+    if args.alpha_association:
+        from .alpha_association import association_replay
+        from .music_mapping import load_config
+        jobs, details = association_replay(args.session, c, args.start, args.duration,
+            legacy_config=load_config(args.config) if args.compare_alpha else None)
+        inputs = dict(details, config=c, parts='A', scores=jobs)
+        default_output = ROOT/'reports/sdd_v1/f4_acceptance'
+    elif args.mode == 'replay':
         if 'drift' not in c:
             raise ValueError('performance replay requires a drift configuration')
         candidates, source = replay_candidates(args)
-    default_output = ROOT/('reports/dev/f5_drift' if replay else 'reports/sdd_v1/f1_acceptance')
-    output = (args.performance_output or default_output).resolve()
+        audit = []
+        score = diagnostic_score(c, args.parts, candidates=candidates, audit=audit)
+        jobs = {'after': score}
+        if args.render_performance:
+            jobs = dict(before=diagnostic_score(c, args.parts), **jobs)
+        inputs = dict(source, config=c, parts=args.parts, blink_candidates=audit, score=score)
+        default_output = ROOT/'reports/dev/f5_drift'
+    else:
+        score = diagnostic_score(c, args.parts)
+        jobs = {'after': score}
+        inputs = dict(source='fixed synthetic music controls; no EEG', config=c, parts=args.parts, score=score)
+        default_output = ROOT/'reports/sdd_v1/f1_acceptance'
+    output = Path(args.performance_output or default_output).resolve()
     output.mkdir(parents=True, exist_ok=True)
-    audit = []
-    score = diagnostic_score(c, args.parts, candidates=candidates, audit=audit)
-    (output/'input.json').write_text(json.dumps(dict(source, config=c, parts=args.parts,
-        blink_candidates=audit, score=score), indent=2), encoding='utf-8')
-    jobs = [('after', score)]
-    if replay and args.render_performance:
-        jobs.insert(0, ('before', diagnostic_score(c, args.parts)))
-    sclang = find_sclang()
+    (output/'input.json').write_text(json.dumps(inputs, indent=2, allow_nan=False), encoding='utf-8')
+    core = ROOT/'sound/eeg_harmonic_field_v2_core.scd'
     manifest = {}
-    for name, score in jobs:
+    for name, score in jobs.items():
+        end = score[-1][0]
         wav = output/(name+'.wav')
         header = '(\nvar root, definition, score, options, defDirectory;\n'
         header += 'root = '+sc_atom(str(ROOT))+';\ndefDirectory = '+sc_atom(str(output))+';\n'+sc_setup()
-        # A slot is created and receives its full voicing in the same OSC bundle.
+        # Write a new voice and its initial voicing in the same OSC bundle.
         bundles = [[at, *(message for _, message in rows)]
                    for at, rows in groupby(score, key=lambda row: row[0])]
         header += '\nscore = '+sc_atom(bundles)+';\n'
@@ -388,10 +409,10 @@ options.memSize = 262144; options.numWireBufs = 1024;
 Score([[0.0, [\d_loadDir, DEF_PATH]]] ++ score).recordNRT(
     oscFilePath: OUTPUT_PATH++".osc", outputFilePath: OUTPUT_PATH,
     sampleRate: 48000, headerFormat: "WAV", sampleFormat: "int24",
-    options: options, duration: END_TIME,
+    options: options, duration: SCORE_END,
     action: { "PERFORMANCE_COMPLETE".postln; 0.exit });
 )
-'''.replace('OUTPUT_PATH', sc_atom(str(wav))).replace('DEF_PATH', sc_atom(str(output))).replace('END_TIME', str(RENDER_END))
+'''.replace('OUTPUT_PATH', sc_atom(str(wav))).replace('DEF_PATH', sc_atom(str(output))).replace('SCORE_END', str(end))
         else:
             _, server_port = next(receiver_port_candidates())
             body = r'''
@@ -408,15 +429,15 @@ s.waitForBoot({ Routine({
     };
     scoreStart = Main.elapsedTime + s.latency;
     Score(score).play(s, SystemClock);
-    END_TIME.wait; s.quit; 1.wait; "PERFORMANCE_COMPLETE".postln; 0.exit;
+    SCORE_END.wait; s.quit; 1.wait; "PERFORMANCE_COMPLETE".postln; 0.exit;
 }).play(SystemClock) }, 20, { 1.exit });
 )
-'''.replace('SERVERPORT', str(server_port)).replace('DEF_PATH', sc_atom(str(output))).replace('END_TIME', str(RENDER_END+1))
+'''.replace('SERVERPORT', str(server_port)).replace('DEF_PATH', sc_atom(str(output))).replace('SCORE_END', str(end+1))
         script = output/(name+'.scd')
         script.write_text(header+body, encoding='utf-8')
         with (output/(name+'.log')).open('w', encoding='utf-8') as log:
-            result = subprocess.run([sclang, '-D', str(script)], cwd=ROOT,
-                stdout=log, stderr=subprocess.STDOUT, timeout=120,
+            result = subprocess.run([find_sclang(), '-D', str(script)], cwd=ROOT,
+                stdout=log, stderr=subprocess.STDOUT, timeout=max(120, end+40),
                 creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
         log_text = (output/(name+'.log')).read_text(encoding='utf-8', errors='replace')
         if result.returncode or any(v in log_text for v in ('ERROR:', 'FAILURE IN SERVER')) or 'PERFORMANCE_COMPLETE' not in log_text:

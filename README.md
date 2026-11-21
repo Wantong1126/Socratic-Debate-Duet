@@ -6,6 +6,8 @@ F2 可用 `python -m src.sdd.mapping_audition --performance --acquire-only --mod
 
 F1 实时验收：`python -m src.sdd.mapping_audition --performance --mode manual`。离线导出加 `--render-performance`；具体前后对照、试听秒数和验证边界见 [F1 验收说明](docs/F1_ACCEPTANCE.md)。
 
+F4 单人预演重放：现有入口加 `--performance --alpha-association --mode replay --session`，用带标注的本人 raw 建立普通/增强两态。前后对照和试听秒点见 [F4 分项验收](docs/F4_ACCEPTANCE.md)。
+
 F5 的 A drift 可用 `--performance --mode replay` 从已校准的 CH7 录音重算眨眼候选。命令、前后对照和试听秒数见 [F5 实施与验收](docs/IMPLEMENTATION_PLAN.md#f5--a-driftb-tremble-与优先级)。
 
 现在做的是单人进入辩论前的练习：先学会“我的活动怎样改变我的声音”。两人辩论、自我声部辨认与 reimagination 是后续研究，当前没有把它们判为完成。

@@ -368,8 +368,9 @@ def recording_markers(directory, source):
         markers.append(dict(check='alpha', phase=f'validation_{condition}_round{i//2+1}',
             action='start', sample_t=max(0., row['t']-offset),
             legacy_marker_time='estimated from receive-time/raw-clock offset; speech onset unknown'))
-    for i, marker in enumerate(list(markers)):
-        end = markers[i+1]['sample_t'] if i+1 < len(markers) else float(source.relative[-1])
+    starts = list(markers)
+    for i, marker in enumerate(starts):
+        end = starts[i+1]['sample_t'] if i+1 < len(starts) else float(source.relative[-1])
         markers.append(dict(marker, action='end', sample_t=end))
     return sorted(markers, key=lambda m: (m['sample_t'], m['action'] == 'start'))
 
@@ -572,9 +573,8 @@ def run_association(args, sound_config):
         inlet, metadata, rate, correction = connect_live(args)
     try:
         processor = AssociationProcessor(config, rate)
-    except Exception:
-        if inlet:
-            inlet.close_stream()
+    except BaseException:
+        del inlet
         raise
     sid = 'association-'+uuid.uuid4().hex[:12]
     origin = time.monotonic()

@@ -295,8 +295,9 @@ def connect_live(args):
         if any(u.lower() != 'unknown' and _unit(u) != 'uV' for u in metadata.channel_units):
             raise ValueError('live metadata units conflict with confirmed uV configuration')
         correction = inlet.time_correction(timeout=2)
-    except Exception:
-        inlet.close_stream()
+    except BaseException:
+        # Release the inlet through pylsl even if initialization is interrupted.
+        del inlet
         raise
     return inlet, metadata, rate, correction
 
@@ -685,8 +686,8 @@ def run(args, config):
                 print('ALPHA CHECK 校准未完成，三轮睁眼/闭眼检查尚未开始。', flush=True)
             voice.say('\u7ed3\u675f, \u68c0\u67e5\u5b8c\u6210' if alpha_check.complete else '\u7ed3\u675f, \u68c0\u67e5\u672a\u5b8c\u6210')
         runtime.stop('stopped')
-        if inlet:
-            inlet.close_stream()
+        # Explicit close_stream() can report a transmission error on exit.
+        inlet = None
         if recorder:
             save_alpha_check_summary()
             recorder.close()
@@ -728,9 +729,11 @@ def main(argv=None):
     parser.add_argument('--actions', type=Path, help='explicit scripted keyboard actions for reproducible diagnostics')
     parser.add_argument('--inspect', action='store_true')
     parser.add_argument('--render-all', action='store_true')
-    parser.add_argument('--performance', action='store_true', help='duet engine with fixed music controls and optional CH7 replay')
+    parser.add_argument('--performance', action='store_true', help='shared Winter performance engine')
     parser.add_argument('--acquire-only', action='store_true', help='F2 silent participant input/recording check in the performance system')
     parser.add_argument('--calibrate-participant', choices=('A', 'B'), help='text-only three-round live eye calibration for one participant')
+    parser.add_argument('--alpha-association', action='store_true', help='F4 pre-performance replay from a marked participant-A raw recording')
+    parser.add_argument('--compare-alpha', action='store_true', help='render the legacy continuous alpha mapping with the same pad, chord and endpoints')
     parser.add_argument('--source-id-a', help='explicit participant A LSL source_id')
     parser.add_argument('--source-id-b', help='explicit participant B LSL source_id')
     parser.add_argument('--stream-name-a', help='participant A LSL stream name (can disambiguate shared GUI source_id)')
@@ -752,8 +755,12 @@ def main(argv=None):
     args = parser.parse_args(argv)
     if args.calibrate_participant and (not args.acquire_only or args.mode != 'live'):
         parser.error('--calibrate-participant requires --performance --acquire-only --mode live')
+    if args.compare_alpha and not (args.alpha_association and args.render_performance):
+        parser.error('--compare-alpha requires --alpha-association and --render-performance')
+    if args.alpha_association and not args.performance:
+        parser.error('--alpha-association requires --performance')
     if args.acquire_only:
-        if not args.performance or args.association_check or args.render_performance or args.actions or args.render_all or args.invitation or args.inspect:
+        if not args.performance or args.association_check or args.alpha_association or args.render_performance or args.actions or args.render_all or args.invitation or args.inspect:
             parser.error('--acquire-only requires --performance and cannot combine with music diagnostics')
         if args.mode == 'replay' and (args.source_id_a or args.source_id_b or args.stream_name_a or args.stream_name_b):
             parser.error('replay uses recorded participant bindings, not live source IDs')
@@ -768,14 +775,16 @@ def main(argv=None):
     if args.performance:
         if args.mode == 'live' or args.association_check or args.render_all or args.invitation or args.actions or args.inspect:
             parser.error('--performance music uses --mode manual or --mode replay')
+        if args.alpha_association and (args.mode != 'replay' or args.parts == 'B' or args.alpha_check_output):
+            parser.error('--alpha-association uses --mode replay --session MARKED_RAW and only the sustained A pad')
         if args.mode == 'replay' and not args.session:
-            parser.error('--performance --mode replay requires a recorded blink --session')
+            parser.error('--performance --mode replay requires --session')
         if args.mode == 'manual' and (args.session or args.start is not None or args.duration is not None):
             parser.error('--session, --start and --duration apply to performance replay')
         from .performance import run_performance
         try:
             run_performance(args)
-        except (ValueError, FileNotFoundError) as exc:
+        except (OSError, ValueError, RuntimeError) as exc:
             parser.error(str(exc))
         return
     if args.render_performance:

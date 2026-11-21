@@ -1,0 +1,108 @@
+{
+  "schema_version": 1,
+  "session_id": "duet-7eeee4e96dd44413ab92b73a75ac2507",
+  "config": {
+    "source": {
+      "channel_roles": [
+        "F3",
+        "F4",
+        "C3",
+        "C4",
+        "P3",
+        "P4",
+        "vertical_EOG",
+        "jaw_EMG"
+      ],
+      "reference": "SRB2 ear clips",
+      "bias": "BIAS",
+      "sample_unit": "uV",
+      "lsl_data_type": "TimeSeriesRaw",
+      "upstream_filtering": "GUI TimeSeriesRaw; no GUI filtered-output stage"
+    },
+    "analysis": {
+      "energy_channel": "F3",
+      "window_seconds": 2.0,
+      "update_rate_hz": 4.0,
+      "baseline_seconds": 20.0,
+      "highpass_hz": 4.0,
+      "lowpass_hz": 40.0,
+      "smoothing_seconds": 0.5,
+      "warmup_seconds": 30.0,
+      "posterior_alpha_low_hz": 8.0,
+      "posterior_alpha_high_hz": 13.0,
+      "alpha_calibration_low_percentile": 5.0,
+      "alpha_calibration_high_percentile": 95.0,
+      "flatline_peak_to_peak_min": 1e-09,
+      "arrival_rate_tolerance": 0.2,
+      "rail_limit_uv": 187500.0,
+      "saturation_fraction": 0.98
+    },
+    "session": {
+      "control_hz": 4.0,
+      "max_age_seconds": 0.5
+    },
+    "mapping": {
+      "fixed": [
+        0.5,
+        0.24,
+        0.1,
+        0.12,
+        0.04,
+        0.82,
+        0.58,
+        0.28,
+        0.08
+      ],
+      "frequencies_hz": [
+        98.0,
+        146.832384,
+        220.0
+      ],
+      "weights": [
+        0.48,
+        0.32,
+        0.2
+      ]
+    },
+    "transport": {
+      "host": "127.0.0.1",
+      "port": 57120
+    }
+  },
+  "code_version": {
+    "files_sha256": {
+      "src/sdd/duet_acquisition.py": "25796cdafb6181906630127aef5858ad7014efee8553749b085db5bbfa69bcd5",
+      "src/window_engine.py": "811ed8cdd39d95b25add51afa4931897cea0594b0068eed9e9adf724f0929db1",
+      "src/eeg_control_session.py": "cacfa35079ef6ae7a63ed9adbaad201b193792b551b90cddee4d55bd262be385",
+      "src/eeg_control_features.py": "a161890fe4099220d240dc6c13dd8759d53a65516367a9cc1d886151f52de951",
+      "src/eeg_preprocessing.py": "9fa28a1dc9b26d91a12a375b693d4582e7878769e0be45cf94305a45d68ba884",
+      "src/sdd/association_features.py": "cf3088ac0509add7718e13feb97ecddfea334930733010ab0929e674d4e0deaa",
+      "src/sdd/mapping_audition.py": "81dad2449130e0fb81309f01aaaee421cf2053abd7c411fc1ea4002a10679d7f",
+      "src/sdd/replay_source.py": "8ca569bad4a266c56bf868c43c45ec85cc0e4456c629c3f02201e956efa4de89",
+      "src/sdd/session_recorder.py": "a544d6e27a77605d69b49969afeea9226099728f882caa0a95c94cb98e126624"
+    }
+  },
+  "source": {
+    "mode": "replay",
+    "real_eeg": false,
+    "bindings": {}
+  },
+  "seed": null,
+  "monotonic_origin": 51593.6791608,
+  "wall_origin": 1794995078.8263404,
+  "clock": "seconds on shared monotonic timeline",
+  "simulated": false,
+  "channel_roles": [
+    "F3",
+    "F4",
+    "C3",
+    "C4",
+    "P3",
+    "P4",
+    "vertical_EOG",
+    "jaw_EMG"
+  ],
+  "calibration": "not_started",
+  "purpose": "silent performance input check",
+  "replay_of": "reports\\sdd_v1\\duet_inputs\\live_pause_A_20261118_173524_300"
+}
