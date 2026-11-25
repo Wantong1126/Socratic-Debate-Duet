@@ -275,6 +275,81 @@ class SpeedTests(unittest.TestCase):
         self.assertGreater(len(fast), len(slow))
 
 
+class PerformanceHealthTests(unittest.TestCase):
+    off = [False] * 6
+    first = [True, False, False, False, False, False]
+    last = [False, False, False, False, False, True]
+
+    def setUp(self):
+        self.scheduler = PerformanceScheduler(load_performance_config())
+        self.engine = self.scheduler.engine
+        self.start = self.scheduler.start(0)
+
+    def tick(self, at, a, b, jaw=(0, 0), eog=(True, True)):
+        for role, mask, amount, eye in zip(('A', 'B'), (a, b), jaw, eog):
+            self.scheduler.update(role, [0, None, None, None, None, 0], mask, amount,
+                                  eog_valid=eye)
+        return [message for _, message in self.scheduler.advance(at)]
+
+    def blink(self, role, at, onset=None):
+        return self.scheduler.accept_blink(role, dict(event_id=str(at), valid=True,
+            onset_t=at-.1 if onset is None else onset, t=at), at)
+
+    def test_shared_hold_b_mute_and_fresh_recovery(self):
+        self.assertEqual(self.tick(0, self.off, self.first), [])
+        self.assertEqual(self.scheduler.mode, {'A': 'waiting', 'B': 'waiting'})
+        self.assertEqual(self.scheduler.decisions, [])
+        self.assertTrue(all(msg[1][msg[1].index('chordEnabled')+1] == 0
+                            for msg in self.start if msg[1][0] == 's_new'))
+        self.assertEqual(self.tick(.1, self.first, self.off)[0][1], 1000)
+        self.assertIsNone(self.engine.states['B'].group)
+        self.tick(.2, self.first, self.first)
+        self.assertEqual(self.scheduler.mode, {'A': 'normal', 'B': 'normal'})
+        self.assertEqual(self.engine.last_b_note[2], 0)
+        held = self.tick(1, self.off, self.last, jaw=(1, 1))
+        self.assertEqual(self.scheduler.mode, {'A': 'hold', 'B': 'hold'})
+        self.assertEqual([msg[1] for msg in held], [1001]*3)
+        self.assertEqual(self.engine.last_b_note[2], 0)
+        self.assertEqual(self.engine.states['B'].speed, 1.25)
+        self.assertEqual(len(self.scheduler.decisions), 2)
+        self.assertEqual(self.blink('B', 1.2), [])
+        self.assertEqual(self.engine.blinks[-1]['reason'], 'performance_hold')
+        self.assertEqual(self.tick(2, self.off, self.off), [['n_set', 1001, 'sensorMuted', 1]])
+        self.assertEqual(self.tick(8, self.last, self.off)[0][1], 1000)
+        self.assertEqual(self.engine.states['A'].group, 5)
+        self.assertEqual(self.scheduler.mode, {'A': 'normal', 'B': 'muted'})
+        self.assertEqual(self.tick(10, self.last, self.last)[0], ['n_set', 1001, 'sensorMuted', 0])
+        self.assertEqual(self.engine.last_b_note,
+                         (10, self.engine.config['groups_B'][5][0], 5))
+        self.assertEqual(self.tick(10, self.last, self.last), [])
+        self.assertEqual(self.scheduler.decisions[-1]['probabilities'], [0, 0, 0, 0, 0, 1])
+        self.assertEqual(self.blink('B', 10.1, onset=9.99), [])
+        self.assertEqual(self.engine.blinks[-1]['reason'], 'before_quality_recovery')
+
+    def test_active_gestures_return_and_local_quality_is_independent(self):
+        self.tick(0, self.first, self.first, jaw=(1, 0))
+        drift = self.blink('A', .2)
+        self.assertEqual(len(drift), 15)
+        self.engine.set_group('A', 5, .23)
+        self.assertTrue(self.blink('B', .24))
+        muted = self.tick(.25, self.off, self.off)
+        self.assertEqual(muted, [])
+        self.assertEqual(self.tick(.37, self.off, self.off), [['n_set', 1001, 'sensorMuted', 1]])
+        self.tick(.8, self.off, self.off)
+        self.assertEqual(self.engine.states['A'].group, 0)
+        self.assertEqual(self.engine.blinks[0]['steps'][-1]['midi'],
+                         self.engine.blinks[0]['steps'][0]['midi'])
+        self.assertEqual(len(self.engine.blinks[0]['applied_target']), 1)
+        self.tick(1, self.first, self.first, jaw=(None, 0), eog=(False, True))
+        self.assertEqual(self.engine.states['A'].speed, .5)
+        self.assertEqual(self.blink('A', 1.2), [])
+        self.assertEqual(self.engine.blinks[-1]['reason'], 'invalid_eog')
+        self.assertTrue(self.blink('B', 1.21))
+        self.tick(2, self.first, self.first, jaw=(None, 0))
+        self.assertEqual(self.blink('A', 2.02, onset=1.99), [])
+        self.assertTrue(self.blink('A', 2.2))
+
+
 class EnergySelectionTests(unittest.TestCase):
     def setUp(self):
         self.config = load_performance_config()

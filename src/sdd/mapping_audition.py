@@ -730,6 +730,10 @@ def main(argv=None):
     parser.add_argument('--inspect', action='store_true')
     parser.add_argument('--render-all', action='store_true')
     parser.add_argument('--performance', action='store_true', help='shared Winter performance engine')
+    parser.add_argument('--duet', action='store_true', help='formal duet calibration, performance, and raw replay')
+    parser.add_argument('--seed', type=int, help='formal live duet selection seed (default 8)')
+    parser.add_argument('--no-audio', action='store_true', help='formal duet processing and recording without SuperCollider')
+    parser.add_argument('--synthetic-input', action='store_true', help='label formal live LSL input as synthetic')
     parser.add_argument('--acquire-only', action='store_true', help='F2 silent participant input/recording check in the performance system')
     parser.add_argument('--calibrate-participant', choices=('A', 'B'), help='text-only three-round live eye calibration for one participant')
     parser.add_argument('--alpha-association', action='store_true', help='F4 pre-performance replay from a marked participant-A raw recording')
@@ -755,6 +759,31 @@ def main(argv=None):
     parser.add_argument('--check-seconds', type=float, help='per-check manual demonstration duration (default 24s)')
     parser.add_argument('--montage', type=Path, help='confirmed actual live enabled channels/electrode positions/reference/bias JSON')
     args = parser.parse_args(argv)
+    if args.duet:
+        if (not args.performance or args.mode == 'manual' or args.parts != 'duet'
+                or args.acquire_only or args.calibrate_participant or args.blink_acceptance
+                or args.association_check or args.alpha_association or args.compare_alpha
+                or args.compare_core or args.invitation or args.render_all or args.inspect
+                or args.start is not None or args.stream_name or args.alpha_check_output):
+            parser.error('--duet requires --performance, live or replay, and no diagnostic switches')
+        selectors = args.source_id_a or args.source_id_b or args.stream_name_a or args.stream_name_b
+        if args.mode == 'live' and (args.session or args.render_performance or args.performance_output):
+            parser.error('duet live records to --acquisition-output')
+        if args.mode == 'replay' and (not args.session or selectors or args.actions or args.seed is not None
+                or args.synthetic_input or args.duration is not None or args.acquisition_output):
+            parser.error('duet replay requires --session and uses its full timeline, bindings, and seed')
+        if args.render_performance and args.no_audio:
+            parser.error('choose realtime replay, --render-performance, or --no-audio')
+        if args.duration is not None and (not np.isfinite(args.duration) or args.duration <= 0):
+            parser.error('duration must be finite and positive')
+        from .duet_performance import run_duet
+        try:
+            run_duet(args)
+        except (OSError, ValueError, RuntimeError) as exc:
+            parser.error(str(exc))
+        return
+    if args.seed is not None or args.no_audio or args.synthetic_input:
+        parser.error('--seed, --no-audio and --synthetic-input require --performance --duet')
     jaw_speed = args.association_check == 'jaw'
     if args.blink_acceptance and (not args.performance or args.mode != 'manual' or not args.render_performance
             or args.alpha_association or args.association_check or args.acquire_only or args.parts != 'duet'):

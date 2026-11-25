@@ -139,6 +139,10 @@ class RateClock:
     phase: float = 0.0
     at: float | None = None
 
+    def suspend(self):
+        self.at = None
+        self.phase = 0.0
+
     def tick(self, at, target):
         if not math.isfinite(at) or (self.at is not None and at < self.at):
             raise ValueError('clock must be finite and monotonic')
@@ -172,49 +176,117 @@ class PerformanceScheduler:
         self.group_at = None
         self.decisions = []
         self.last_time = -math.inf
+        self.formal = False
+        self.mode = {'A': 'waiting', 'B': 'waiting'}
+        self.eog_valid = {'A': False, 'B': False}
+        self.b_muted = True
 
-    def update(self, role, energy, valid, jaw=None):
+    def start(self, at):
+        """Enter formal performance with uninitialized, silent voices."""
+        self.formal = True
+        self.engine.set_performance(True, at)
+        messages = []
+        for role in ('A', 'B'):
+            messages.append(self.engine.start_voice(role, at, silent_start=True))
+            messages += self.engine.set_brightness(role, 'normal', at)
+        return messages
+
+    def update(self, role, energy, valid, jaw=None, *, eog_valid=True):
         self.engine.node(role)
         energy_probabilities(energy, valid, self.engine.config['selection_beta'])
         if jaw is not None:
             if not math.isfinite(jaw) or not 0 <= jaw <= 1:
                 raise ValueError('jaw must be calibrated into 0..1, or None for invalid input')
-            self.jaw[role] = jaw
-        self.inputs[role] = (list(energy), list(valid))
+        self.inputs[role] = (list(energy), list(valid), jaw, eog_valid)
+
+    def accept_blink(self, role, candidate, at):
+        reason = None
+        if self.formal and self.mode[role] != 'normal':
+            reason = 'performance_' + self.mode[role]
+        elif self.formal and not self.eog_valid[role]:
+            reason = 'invalid_eog'
+        return self.engine.accept_blink(role, candidate, at, blocked_reason=reason)
+
+    def _apply_modes(self, at):
+        has_eeg = {role: role in self.inputs and any(self.inputs[role][1]) for role in self.clocks}
+        modes = {'A': 'normal' if has_eeg['A'] else 'hold',
+                 'B': ('normal' if has_eeg['A'] else 'hold') if has_eeg['B'] else 'muted'}
+        for role, mode in modes.items():
+            state = self.engine.states[role]
+            eog_valid = role in self.inputs and self.inputs[role][3]
+            if eog_valid != self.eog_valid[role]:
+                self.engine.blink_since[role] = at
+                self.eog_valid[role] = eog_valid
+            if mode == 'hold' and state.group is None:
+                modes[role] = 'waiting'
+            if self.mode[role] != modes[role]:
+                self.engine.blink_since[role] = at
+                self.probability_at[role] = -math.inf
+                if role == 'A' and modes[role] != 'normal':
+                    state.pending_target.clear()
+                if role == 'B' and modes[role] != 'normal':
+                    self.group_at = None
+        self.mode = modes
+        messages = []
+        if modes['B'] in ('muted', 'waiting'):
+            self.engine.b_note_due = False
+            if modes['B'] == 'muted':
+                self.engine.last_b_note = None
+            # Let an already-triggered neighbor complete its pitch return.
+            if not self.b_muted and at >= self.engine.b_tremble_until:
+                messages.append([at, ['n_set', self.engine.node('B'), 'sensorMuted', 1]])
+                self.b_muted = True
+        return messages
 
     def advance(self, at):
         if not math.isfinite(at) or at < self.last_time:
             raise ValueError('music clock must be finite and monotonic')
         self.last_time = at
-        messages = []
+        messages = self._apply_modes(at) if self.formal else []
         if self.engine.drift and at > self.engine.drift['handoff_at']:
             messages += self.engine.advance_blinks(at)
         for role, clock in self.clocks.items():
             if role not in self.inputs:
                 continue
             state = self.engine.states[role]
-            if at-self.probability_at[role] >= .3-1e-9:
-                state.features['energy'], state.features['valid'] = self.inputs[role]
+            mode = self.mode[role] if self.formal else 'normal'
+            if mode in ('muted', 'waiting') or (role == 'A' and mode == 'hold'):
+                clock.suspend()
+                continue
+            energy, valid, jaw, _ = self.inputs[role]
+            if (mode == 'normal' and (valid != state.features.get('valid')
+                    or at-self.probability_at[role] >= .3-1e-9)):
+                state.features['energy'], state.features['valid'] = energy, valid
                 self.probability_at[role] = at
-            energy, valid = state.features['energy'], state.features['valid']
-            if not any(valid) and state.group is None:
+            if mode == 'normal' and not any(valid) and state.group is None:
                 continue
             low, high = self.engine.config['speed'][role]
-            target = low+(high-low)*self.jaw[role]
+            if mode == 'normal' and jaw is not None:
+                self.jaw[role] = jaw
+            target = (state.speed if mode == 'hold' else low+(high-low)*self.jaw[role])
+            if mode == 'hold':
+                clock.rate = target
+            elif self.formal and jaw is None and state.group is not None:
+                target = clock.rate
             due = clock.tick(at, target)
             if role == 'A' and self.engine.drift:
                 state.pending_target['speed'] = clock.rate
             else:
                 state.speed = clock.rate
             select = due if role == 'A' else (self.group_at is None or at >= self.group_at-1e-9)
-            if select:
-                selected, decision = self.engine.select_group(role, energy=energy, valid=valid, at=at)
+            if select and mode == 'normal':
+                selected, decision = self.engine.select_group(role, at=at,
+                    energy=state.features['energy'], valid=state.features['valid'])
                 messages += selected
                 self.decisions.append(decision)
                 if role == 'B':
                     self.group_at = at+5 if self.group_at is None or at-self.group_at > .5 else self.group_at+5
             if role == 'B':
-                messages += self.engine.play_b_note(at, due)
+                notes = self.engine.play_b_note(at, due)
+                if self.formal and notes and self.b_muted:
+                    messages.append([at, ['n_set', self.engine.node('B'), 'sensorMuted', 0]])
+                    self.b_muted = False
+                messages += notes
         return messages + self.engine.advance_blinks(at)
 
 
@@ -231,11 +303,13 @@ class PerformanceEngine:
         self.states['B'].speed = 1/config['note_interval_seconds']
         self.last_time = -1.0
         self.performance_since = math.inf
+        self.blink_since = {'A': -math.inf, 'B': -math.inf}
         self.seen_blinks = set()
         self.blinks = []
         self.drift = None
         self.last_a_chord = None
         self.last_b_note = None
+        self.silent_starts = set()
         self.b_tremble_until = -math.inf
         self.b_note_due = False
 
@@ -252,7 +326,7 @@ class PerformanceEngine:
         notes = self.config['groups_'+role][state.group]
         return notes if role == 'A' else [notes[state.note_position % len(notes)]]
 
-    def start_voice(self, role, at, *, alpha_association=False, audible=True):
+    def start_voice(self, role, at, *, alpha_association=False, audible=True, silent_start=False):
         config = self.config
         message = ['s_new', 'performanceField'+role, self.node(role), 0, 0,
             'musicEnabled', 1, 'transportAlive', int(audible), 'masterEnergy', config['master_energy'],
@@ -267,6 +341,10 @@ class PerformanceEngine:
             'reverbTime', config['roles'][role]['reverb_seconds']]
         if alpha_association:
             message.extend(['voicingBank', self.states[role].bank, 'associationBrightness', 1])
+        if silent_start:
+            self.silent_starts.add(role)
+            message.extend(['chordEnabled', 0, 'voicingBank', self.states[role].bank,
+                            'sensorMuted', int(role == 'B')])
         return [at, message]
 
     def emit_voicing(self, role, at):
@@ -288,6 +366,9 @@ class PerformanceEngine:
         if drift_focus is not None:
             step = ['driftStep', 1, 'driftAttack', self.config['blink']['a_attack_seconds'],
                     'driftFocus', int(drift_focus)]
+        if role == 'A' and role in self.silent_starts:
+            step += ['chordEnabled', 1]
+            self.silent_starts.remove(role)
         return [[at, ['n_setn', node, 'voiceFrequencies'+suffix, 6,
                       *[hz(n) for n in notes], *([65.41]*(6-len(notes)))]],
                 [at, ['n_setn', node, 'voiceWeights'+suffix, 6,
@@ -356,7 +437,7 @@ class PerformanceEngine:
         elif math.isinf(self.performance_since):
             self.performance_since = at
 
-    def accept_blink(self, role, candidate, at):
+    def accept_blink(self, role, candidate, at, *, blocked_reason=None):
         """Consume the existing confirmed EOG candidate shape at the music clock."""
         self.node(role)
         messages = self.advance_blinks(at)
@@ -372,6 +453,10 @@ class PerformanceEngine:
         onset, confirmed = candidate['onset_t'], candidate['t']
         if min(onset, at) < self.performance_since:
             record['reason'] = 'outside_performance'
+        elif blocked_reason:
+            record['reason'] = blocked_reason
+        elif onset < self.blink_since[role]:
+            record['reason'] = 'before_quality_recovery'
         elif not onset <= confirmed <= at <= confirmed+.5:
             record['reason'] = 'stale_or_invalid_time'
         elif ((role == 'A' and self.drift and at < self.drift['returns_at'])
@@ -772,7 +857,6 @@ s.waitForBoot({ s.sendMsg(\\d_loadDir, DEF); s.sync; "SPEED_READY".postln; }, 20
 
 
 def run_performance(args):
-    from .mapping_audition import find_sclang, receiver_port_candidates
     if args.compare_core:
         raise ValueError('winter engine requires full-version audio comparison, not a legacy core swap')
     c = load_performance_config(args.performance_config)
@@ -810,18 +894,24 @@ def run_performance(args):
     output = Path(args.performance_output or default_output).resolve()
     output.mkdir(parents=True, exist_ok=not args.blink_acceptance)
     (output/'input.json').write_text(json.dumps(inputs, indent=2, allow_nan=False), encoding='utf-8')
+    play_scores(jobs, inputs, output, render=args.render_performance, blink=args.blink_acceptance)
+
+
+def play_scores(jobs, inputs, output, *, render, blink, rms_start=1, check_signal=True):
+    from .mapping_audition import find_sclang, receiver_port_candidates
+
     core = ROOT/'sound/eeg_harmonic_field_v2_core.scd'
     manifest = {}
     for name, score in jobs.items():
         end = score[-1][0]
         wav = output/(name+'.wav')
         header = '(\nvar root, definition, score, options, defDirectory;\n'
-        header += 'root = '+sc_atom(str(ROOT))+';\ndefDirectory = '+sc_atom(str(output))+';\n'+sc_setup(blink=args.blink_acceptance)
+        header += 'root = '+sc_atom(str(ROOT))+';\ndefDirectory = '+sc_atom(str(output))+';\n'+sc_setup(blink=blink)
         # Apply each drift step's frequencies and trigger in one OSC bundle.
         bundles = [[at, *(message for _, message in rows)]
-                   for at, rows in groupby(score, key=lambda row: row[0])] if args.blink_acceptance else score
+                   for at, rows in groupby(score, key=lambda row: row[0])] if blink else score
         header += '\nscore = '+sc_atom(bundles)+';\n'
-        if args.render_performance:
+        if render:
             body = r'''
 options = ServerOptions.new;
 options.numOutputBusChannels = 2; options.numInputBusChannels = 0;
@@ -859,24 +949,26 @@ s.waitForBoot({ Routine({
             winter_sha256=hashlib.sha256((ROOT/'sound/performance_winter.scd').read_bytes()).hexdigest(),
             score_sha256=hashlib.sha256(json.dumps(score).encode()).hexdigest(),
             human_listening='pending')
-        if args.render_performance:
+        if render:
             expect_signal = name == 'before' or 'selections' not in inputs or any(
                 row['selected_channel'] is not None and inputs['parts'] in ('duet', row['participant_id'])
                 for row in inputs['selections'])
-            manifest[name].update(check_audio(wav, expect_signal=expect_signal))
+            manifest[name].update(check_audio(wav, expect_signal=expect_signal if check_signal else None,
+                                              rms_start=rms_start))
     (output/'manifest.json').write_text(json.dumps(manifest, indent=2), encoding='utf-8')
     print('PERFORMANCE_COMPLETE '+str(output))
 
 
-def check_audio(path, *, expect_signal=True):
+def check_audio(path, *, expect_signal=True, rms_start=1):
     import numpy as np
     from scipy.io import wavfile
     rate, audio = wavfile.read(path)
     audio = audio.astype(float)/(2**31)
     peak = float(abs(audio).max())
     tail = float(abs(audio[-int(rate*.3):]).max())
-    rms = float(np.sqrt(np.mean(audio[int(rate):int(24*rate)]**2)))
-    wrong_level = rms < 1e-5 if expect_signal else peak > 1e-4
+    region = audio[int(rms_start*rate):int((rms_start+23)*rate)]
+    rms = float(np.sqrt(np.mean(region**2))) if len(region) else 0.0
+    wrong_level = (expect_signal is True and rms < 1e-5) or (expect_signal is False and peak > 1e-4)
     if not np.isfinite(audio).all() or peak >= .85 or wrong_level or tail > 1e-4:
         raise RuntimeError(f'audio check failed: peak={peak}, rms={rms}, tail={tail}')
     return dict(sample_rate=rate, channels=audio.shape[1], peak=peak,

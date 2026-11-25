@@ -1,0 +1,550 @@
+"""Shared formal duet stages and deterministic raw replay timeline."""
+from collections import Counter, deque
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import ExitStack
+from dataclasses import asdict
+from pathlib import Path
+import hashlib
+import json
+import math
+import time
+import uuid
+
+import numpy as np
+
+from .alpha_brightness import AlphaDetector, AlphaObservation, AlphaSettings, calibrate_alpha
+from .association_check import load_processing, phase_plan
+from .duet_acquisition import ROLES, _json_samples, connect_inputs
+from .duet_calibration import EyeCalibration
+from .duet_signals import DuetSignals
+from .performance import ROOT, PerformanceEngine, PerformanceScheduler, load_performance_config, play_scores
+from .session_recorder import SessionRecorder
+
+ROLES_AB = ('A', 'B')
+FORMAT = 'sdd-duet-1'
+TICK_SECONDS = .01
+RECOVERY_WARMUP_SECONDS = .5
+TAIL_SECONDS = 24
+
+
+class DuetPerformance:
+    def __init__(self, processing, music, seed, recorder, *, sound, prompt=print):
+        self.config, self.music = processing, music
+        self.recorder, self.sound, self.prompt = recorder, sound, prompt
+        self.messages = []
+        self.at = 0.
+        self.role, self.stage, self.stage_at = 'A', None, 0.
+        self.signals, self.baselines, self.last_quality = {}, {}, {}
+        self.alpha_settings = AlphaSettings(**music.get('alpha_association', {}))
+        self.eye = self._new_eye()
+        self.alpha_observations = []
+        self.alpha_pending = []
+        self.detector = self.alpha_quality = None
+        self.preview = PerformanceEngine(music)
+        self.preview_node = 1002
+        self.preview_audible = False
+        self.jaw_plan = [(phase, duration) for phase, duration in phase_plan('jaw', processing)
+                         if phase.startswith('calibration_')]
+        blink = processing['association']['blink']
+        # Finish the EOG baseline in the first calm interval, before any bite.
+        settle, relax = (duration for _, duration in self.jaw_plan[:2])
+        calm = blink['settle_seconds']+blink['baseline_seconds']+2*blink['quality_window_seconds']
+        self.jaw_plan[1] = ('calibration_relax', max(relax, calm-settle))
+        self.jaw_end = sum(duration for _, duration in self.jaw_plan)
+        self.eog_end = sum(duration for _, duration in self.jaw_plan[:2])
+        self.music_scheduler = PerformanceScheduler(music, seed)
+        self.engine = self.music_scheduler.engine
+        self.stopped = False
+
+    def _new_eye(self):
+        return EyeCalibration(self.role, lambda: self.at, self.config['session']['max_age_seconds'])
+
+    def _record(self, kind, data):
+        self.recorder.write(kind, self.at, data)
+
+    def _say(self, text):
+        self.prompt(text, flush=True)
+
+    def _stage(self, stage):
+        self.stage, self.stage_at = stage, self.at
+        self._record('stage', dict(stage=stage, participant_id=self.role))
+        text = {
+            'eyes': '等待两个后部通道有效，再按 Space 标记第一轮睁眼。每段收齐后再按 Space。',
+            'alpha': '尝试睁眼、闭眼，听音色变化。结束后按 Space 开始咬肌校准。',
+            'jaw': '咬肌和 EOG 校准开始。请按接下来的文字提示操作。',
+            'ready': '按 Space 继续。若咬肌或 EOG 校准不足，按 R 重新采集这两项。',
+            'performance': '正式演奏。Q 停止并结束录制。',
+        }[stage]
+        self._say(f'{self.role or "A+B"} {stage}: {text}')
+
+    def _new_preview(self):
+        self.preview = PerformanceEngine(self.music)
+        self.preview_node += 1
+        self.preview_audible = False
+        self.alpha_quality = None
+        self.alpha_pending.clear()
+
+    def _preview_messages(self, messages):
+        for at, command in messages:
+            command = command.copy()
+            command[2 if command[0] == 's_new' else 1] = self.preview_node
+            self.messages.append([at, command])
+
+    def _end_preview(self):
+        if self.preview_audible:
+            # Fade the association pad before the independent performance nodes.
+            self.messages.extend([
+                [self.at, ['n_set', self.preview_node, 'transportAlive', 0, 'gate', 0]],
+                [self.at+1, ['n_free', self.preview_node]],
+            ])
+            self.preview_audible = False
+
+    def _finish_eyes(self):
+        summary = self.eye._summary()
+        self._record('calibration_summary', summary)
+        try:
+            if summary['status'] != 'accepted':
+                raise ValueError(summary['reason'])
+            spans = {condition: [(segment['start_monotonic'], segment['end_monotonic'])
+                                 for segment in self.eye.segments if segment['condition'] == condition]
+                     for condition in ('eyes_open', 'eyes_closed')}
+            thresholds, evidence = calibrate_alpha(self.alpha_observations, spans, self.alpha_settings)
+        except ValueError as exc:
+            self._record('alpha_calibration', dict(participant_id=self.role, reason=str(exc)))
+            self._say(f'{self.role} alpha 校准未通过（{exc}）。重新开始三轮。')
+            self.eye = self._new_eye()
+            self.alpha_observations.clear()
+            self._stage('eyes')
+            return
+        self._record('alpha_calibration', dict(participant_id=self.role,
+                     thresholds_uv2=asdict(thresholds), evidence=evidence))
+        self.baselines[self.role] = summary['energy_baselines']
+        self.detector = AlphaDetector(thresholds, self.alpha_settings.confirmation_seconds)
+        self._new_preview()
+        self.alpha_observations.clear()
+        self._stage('alpha')
+
+    def _body_phase(self, elapsed):
+        for phase, duration in self.jaw_plan:
+            if elapsed < duration:
+                return phase
+            elapsed -= duration
+        return None
+
+    def _body_phases(self, role, at):
+        if role != self.role or self.stage != 'jaw' or at < self.stage_at:
+            return None, None
+        elapsed = at-self.stage_at
+        return self._body_phase(elapsed), 'calibration_baseline' if elapsed < self.eog_end else None
+
+    def _begin_jaw(self):
+        for body in self.signals[self.role].body.values():
+            body.reset()
+        self.signals[self.role].latest_body.clear()
+        self.jaw_prompt = None
+        self._stage('jaw')
+
+    def action(self, at, key):
+        self.at = at
+        current = self.signals.get(self.role)
+        if key == 'r' and self.stage == 'ready':
+            self._begin_jaw()
+        elif key == ' ' and self.stage == 'eyes':
+            if self.eye.started is None:
+                if not current or current.status(at, {})['alpha']:
+                    self._say(f'{self.role} 等待有效的 P3/P4 样本。')
+                    return
+                # Start once EEG windows are being emitted as well.
+                if not current.eeg.latest or current.eeg.status(at)['reason']:
+                    self._say(f'{self.role} 等待 EEG 滤波和分析窗就绪。')
+                    return
+            elif self.eye._segment(at)['valid_windows']['alpha'] < self.eye.minimum_windows:
+                self._say(f'{self.role} 本段有效 P3/P4 窗口还未收齐。')
+                return
+            self.eye.advance(self.recorder, at)
+            if self.eye.done:
+                self._finish_eyes()
+        elif key == ' ' and self.stage == 'alpha':
+            self._end_preview()
+            self._begin_jaw()
+        elif key == ' ' and self.stage == 'ready':
+            if self.role == 'A':
+                self.role = 'B'
+                self.eye = self._new_eye()
+                self._stage('eyes')
+            else:
+                self.role = None
+                for signals in self.signals.values():
+                    blink = signals.body['blink']
+                    blink.cancel_event(at, 'enter_performance')
+                    blink.events.clear()
+                    blink.armed = False
+                self._stage('performance')
+                self.messages += self.music_scheduler.start(at)
+        self._flush()
+
+    def raw(self, at, data):
+        self.at = at
+        role, rate = data['participant_id'], data['sample_rate']
+        if role not in ROLES_AB or tuple(data['channels']) != ROLES or data['units'] != ['uV']*8:
+            raise ValueError('duet raw requires participant A/B and the confirmed eight uV channels')
+        samples = np.asarray(data['samples'], dtype=float)
+        stamps = np.asarray(data['acquisition_quality']['mapped_sampled_at'], dtype=float)
+        if samples.shape != (len(stamps), 8) or not len(stamps):
+            raise ValueError('duet raw chunk has invalid sample shape')
+        if role not in self.signals:
+            self.signals[role] = DuetSignals(role, self.config, rate, self.alpha_settings,
+                                             RECOVERY_WARMUP_SECONDS)
+        signals = self.signals[role]
+        if signals.rate != rate:
+            raise ValueError(f'participant {role} sampling rate changed')
+        eyes = role == self.role and self.stage == 'eyes'
+        preview = role == self.role and self.stage == 'alpha'
+        signals.eeg.calibration = self.eye if eyes else None
+        observations = signals.add(samples, stamps, lambda sample_at: self._body_phases(role, sample_at),
+                                   track_alpha=eyes or preview)
+        if eyes and self.eye.started is not None:
+            self.alpha_observations.extend(obs for obs in observations if obs.sampled_at >= self.eye.started)
+        if preview:
+            self.alpha_pending.extend(obs for obs in observations if obs.sampled_at >= self.stage_at)
+
+    def _advance_preview(self, quality):
+        reason = quality['alpha']
+        if reason != self.alpha_quality:
+            self.alpha_quality = reason
+            self._record('alpha_quality', dict(participant_id=self.role, reason=reason))
+            self._say(f'{self.role} alpha {"未知 " + reason if reason else "有效"}')
+        if reason:
+            self.detector.update(AlphaObservation(self.at, reason=reason))
+        elif not self.preview_audible:
+            self.preview_audible = True
+            self._preview_messages([self.preview.start_voice('A', self.at, alpha_association=True,
+                                                            silent_start=True)])
+            self._preview_messages(self.preview.set_brightness('A', 'normal', self.at))
+            self._preview_messages(self.preview.emit_voicing('A', self.at))
+        for obs in self.alpha_pending if not reason else ():
+            evidence_at = self.detector.update(obs)
+            if evidence_at is not None:
+                endpoint = 'bright' if self.detector.state == 'enhanced' else 'normal'
+                self._record('alpha_transition', dict(participant_id=self.role, endpoint=endpoint,
+                    state=self.detector.state, evidence_at=evidence_at, sampled_at=obs.sampled_at))
+                self._preview_messages(self.preview.set_brightness('A', endpoint, self.at))
+        self.alpha_pending.clear()
+
+    def _advance_music(self, quality):
+        scheduler = self.music_scheduler
+        for role, status in quality.items():
+            scheduler.update(role, status['energy'], [not reason for reason in status['eeg'].values()],
+                             status['amount'], eog_valid=not status['blink'])
+        self.messages += scheduler.advance(self.at)
+        for role, signals in self.signals.items():
+            blink = signals.body['blink']
+            deferred = []
+            for event in blink.events:
+                if self.at < event['t'] <= self.at+.1:
+                    deferred.append(event)
+                else:
+                    self.messages += scheduler.accept_blink(role, event, self.at)
+            blink.events[:] = deferred
+            enabled = scheduler.mode[role] == 'normal' and scheduler.eog_valid[role]
+            if not enabled:
+                blink.cancel_event(self.at, 'performance_input_unavailable')
+                blink.armed = False
+            signals.blink_enabled = enabled
+        for decision in scheduler.decisions:
+            self._record('group_selection', decision)
+        scheduler.decisions.clear()
+        for event in self.engine.blinks:
+            self._record('blink', event)
+        self.engine.blinks.clear()
+        if self.engine.last_b_note and self.engine.last_b_note[0] == self.at:
+            _, pitch, group = self.engine.last_b_note
+            self._record('b_note', dict(midi=pitch, group=group, speed=self.engine.states['B'].speed))
+
+    def _quality(self, role):
+        if role in self.signals:
+            return self.signals[role].status(self.at, self.baselines.get(role, {}))
+        return dict(energy=[None]*6, eeg=dict.fromkeys(ROLES[:6], 'disconnected'),
+                    stream='disconnected', blink='disconnected', jaw='disconnected',
+                    alpha='disconnected', amount=None)
+
+    def tick(self, at):
+        self.at = at
+        if self.stage is None:
+            self._stage('eyes')
+        quality = {role: self._quality(role) for role in ROLES_AB}
+        if self.stage == 'alpha':
+            self._advance_preview(quality[self.role])
+        elif self.stage == 'jaw':
+            phase = self._body_phase(at-self.stage_at)
+            if phase != self.jaw_prompt:
+                self.jaw_prompt = phase
+                if phase:
+                    self._record('jaw_marker', dict(participant_id=self.role, phase=phase))
+                    self._say(f'{self.role} '+('轻咬。' if phase == 'calibration_bite' else '放松下颌。'))
+            if at-self.stage_at >= self.jaw_end:
+                for name, body in self.signals[self.role].body.items():
+                    body.freeze()
+                    self._record('body_calibration', dict(participant_id=self.role, input=name,
+                        bounds_uv=body.bounds, reason=body.calibration_reason))
+                    self._say(f'{self.role} {name}: {body.calibration_reason or "校准通过"}')
+                self._stage('ready')
+        elif self.stage == 'performance':
+            self._advance_music(quality)
+        for role, status in quality.items():
+            row = {key: status[key] for key in ('stream', 'eeg', 'blink', 'jaw', 'alpha')}
+            if self.stage == 'performance':
+                row.pop('alpha')
+                row['music'] = self.music_scheduler.mode[role]
+            if self.last_quality.get(role) != row:
+                self._record('input_quality', dict(participant_id=role, **row))
+                self.last_quality[role] = row
+                if self.stage == 'performance':
+                    self._say(f'{role} {row["music"]} '
+                              f'EEG={sum(not reason for reason in row["eeg"].values())}/6 '
+                              f'EOG={row["blink"] or "valid"} EMG={row["jaw"] or "valid"}')
+        self._flush()
+
+    def _flush(self):
+        if self.messages:
+            self._record('music', self.messages)
+            self.sound(self.at, self.messages)
+            self.messages = []
+
+    def stop(self, at):
+        self.at = at
+        if self.stage == 'eyes':
+            self.eye._close_segment(self.recorder, at)
+            self._record('calibration_summary', self.eye._summary())
+        self._end_preview()
+        if self.stage == 'performance':
+            self.messages += [[at, ['n_set', self.engine.node(role), 'gate', 0]] for role in ROLES_AB]
+            # No gesture should fire after gate 0, including queued drift steps.
+        self._flush()
+        self._record('stage', dict(stage='stopped', participant_id=self.role))
+        self.stopped = True
+
+
+def _actions(path):
+    if not path:
+        return deque()
+    rows = json.loads(path.read_text(encoding='utf-8-sig'))
+    last = 0.
+    for row in rows:
+        if (not math.isfinite(row['at']) or row['at'] < last or row['key'] not in (' ', 'r', 'q')):
+            raise ValueError('actions must be time-ordered Space, R or Q keys')
+        last = row['at']
+    return deque(rows)
+
+
+def _recording_version():
+    paths = ('config/live_eeg.toml', 'src/eeg_control_session.py', 'src/eeg_control_features.py',
+             'src/eeg_preprocessing.py', 'src/sdd/duet_performance.py', 'src/sdd/duet_signals.py',
+             'src/sdd/duet_audio.py',
+             'src/sdd/duet_acquisition.py', 'src/sdd/duet_calibration.py', 'src/sdd/alpha_brightness.py',
+             'src/sdd/association_features.py', 'src/sdd/performance.py', 'sound/performance_winter.scd')
+    return {name: hashlib.sha256((ROOT/name).read_bytes()).hexdigest() for name in paths}
+
+
+def live_duet(args, output):
+    from .duet_audio import DuetAudio
+    from .mapping_audition import keypress
+
+    if not args.confirm_live_hardware:
+        raise ValueError('duet live requires --confirm-live-hardware (raw uV and the confirmed eight channels)')
+    selectors = {role: {key: getattr(args, f'{key}_{role.lower()}')
+                        for key in ('stream_name', 'source_id')} for role in ROLES_AB}
+    if any(not any(selector.values()) for selector in selectors.values()) or selectors['A'] == selectors['B']:
+        raise ValueError('duet live requires distinct explicit LSL selectors for A and B')
+    processing, music = load_processing(args.association_config), load_performance_config(args.performance_config)
+    seed = 8 if args.seed is None else args.seed
+    actions = _actions(args.actions)
+    metadata = dict(duet_format=FORMAT, music_config=music, channel_roles=ROLES,
+                    tick_seconds=TICK_SECONDS, recovery_warmup_seconds=RECOVERY_WARMUP_SECONDS)
+    raw_mode = 'fixture' if args.synthetic_input else 'live'
+    source = dict(mode=raw_mode, real_eeg=not args.synthetic_input, bindings=selectors,
+                  scripted_actions=bool(actions))
+    with ExitStack() as stack:
+        recorder = stack.enter_context(SessionRecorder(output, session_id='duet-'+uuid.uuid4().hex,
+            config=processing, code_version=_recording_version(), seed=seed, source=source,
+            monotonic_origin=0., wall_origin=time.time(), allow_live_recording=True,
+            extra_metadata=metadata))
+        try:
+            audio = None if args.no_audio else DuetAudio(output)
+        except (OSError, RuntimeError) as exc:
+            recorder.write('audio_health', 0., dict(state='failed', reason=str(exc)))
+            raise
+        pool = stack.enter_context(ThreadPoolExecutor(max_workers=1))
+        if audio:
+            stack.callback(audio.close)
+        origin = time.monotonic()
+        recorder.write('timeline_origin', 0., dict(host_monotonic=origin, wall_clock=time.time()))
+        recorder.write('audio_health', 0., dict(state='starting' if audio else 'disabled'))
+        print(f'DUET LIVE • Space advances • R retries body calibration • Q stops • {output}', flush=True)
+        duet = DuetPerformance(processing, music, seed, recorder,
+                               sound=audio.send if audio else lambda *_: None)
+        at = 0.
+        connections, last_errors = {}, {}
+        discovery, next_discovery = None, 0.
+        reason = 'operator'
+        try:
+            while True:
+                at = time.monotonic()-origin
+                if audio:
+                    audio.health()
+                    if audio.last_reply > origin and not last_errors.get('audio'):
+                        recorder.write('audio_health', at, dict(state='connected'))
+                        last_errors['audio'] = 'connected'
+                if discovery and discovery.done():
+                    for role, connection in discovery.result().items():
+                        connections[role] = connection
+                        recorder.write('input_bound', at, dict(participant_id=role, **{
+                            key: value for key, value in connection.items() if key != 'inlet'}))
+                        print(f'{role} LSL: {connection["metadata"]["name"]}', flush=True)
+                    discovery, next_discovery = None, at+1
+                missing = {role: selector for role, selector in selectors.items() if role not in connections}
+                if missing and discovery is None and at >= next_discovery:
+                    discovery = pool.submit(connect_inputs, missing, wait_time=.35, allow_missing=True,
+                        active_uids=tuple(row['metadata']['uid'] for row in connections.values()))
+                for role, connection in connections.items():
+                    try:
+                        samples, stamps = connection['inlet'].pull_chunk(timeout=0, max_samples=256)
+                    except Exception as exc:
+                        error = f'{type(exc).__name__}: {exc}'
+                        if last_errors.get(role) != error:
+                            recorder.write('input_error', at, dict(participant_id=role, reason=error))
+                            last_errors[role] = error
+                        continue
+                    if len(stamps):
+                        last_errors.pop(role, None)
+                        mapped = np.asarray(stamps)+connection['clock_offset']-origin
+                        raw = dict(sampled_at=_json_samples([stamps])[0], samples=_json_samples(samples),
+                            sample_rate=connection['metadata']['nominal_srate'], channels=ROLES, units=['uV']*8,
+                            mode=raw_mode, participant_id=role,
+                            acquisition_quality=dict(mapped_sampled_at=_json_samples([mapped])[0]))
+                        recorder.raw(at=at, **raw)
+                        duet.raw(at, raw)
+                key = keypress()
+                if actions and actions[0]['at'] <= at:
+                    key = actions.popleft()['key']
+                if key == 'q' or (args.duration is not None and at >= args.duration):
+                    reason = 'operator' if key == 'q' else 'duration'
+                    break
+                if key in (' ', 'r'):
+                    recorder.write('operator_action', at, dict(key=key))
+                    duet.action(at, key)
+                recorder.write('tick', at, {})
+                duet.tick(at)
+                time.sleep(max(0., origin+at+TICK_SECONDS-time.monotonic()))
+        except KeyboardInterrupt:
+            reason = 'keyboard_interrupt'
+        except (OSError, RuntimeError, ValueError) as exc:
+            reason = 'failure'
+            recorder.write('runtime_error', at, dict(reason=str(exc)))
+            if audio and 'Winter audio' in str(exc):
+                recorder.write('audio_health', at, dict(state='lost', reason=str(exc)))
+            raise
+        finally:
+            stop_at = max(at, time.monotonic()-origin)
+            recorder.write('stop', stop_at, dict(reason=reason))
+            duet.stop(stop_at)
+            connections.clear()
+    print(f'DUET STOP • {output}', flush=True)
+
+
+class ReplayComparison:
+    kinds = {'stage', 'calibration_marker', 'calibration_segment', 'calibration_summary',
+             'alpha_calibration', 'alpha_quality', 'alpha_transition', 'jaw_marker', 'body_calibration',
+             'input_quality', 'group_selection', 'blink', 'b_note', 'music'}
+
+    def __init__(self):
+        self.output = deque()
+        self.counts = Counter()
+        self.mismatch_count = 0
+        self.first_difference = None
+
+    def write(self, kind, at, data):
+        # Snapshot mutable event data the same way the live JSONL writer does.
+        self.output.append(json.dumps(dict(kind=kind, t=at, data=data), sort_keys=True, allow_nan=False))
+
+    def check(self, row):
+        expected = json.dumps(row, sort_keys=True, allow_nan=False)
+        actual = self.output.popleft() if self.output else None
+        self.counts[row['kind']] += 1
+        if actual != expected:
+            self.mismatch_count += 1
+            if self.first_difference is None:
+                self.first_difference = dict(recorded=row, replayed=json.loads(actual) if actual else None)
+
+
+def replay_duet(args, output):
+    from .duet_audio import DuetAudio
+    from .mapping_audition import keypress
+
+    directory = args.session.resolve()
+    metadata = json.loads((directory/'metadata.json').read_text(encoding='utf-8'))
+    if metadata.get('duet_format') != FORMAT:
+        raise ValueError('formal replay requires a --performance --duet live recording')
+    output.mkdir(parents=True, exist_ok=False)
+    comparison = ReplayComparison()
+    score = []
+    with ExitStack() as stack:
+        audio = None if args.no_audio or args.render_performance else DuetAudio(output)
+        if audio:
+            stack.callback(audio.close)
+        def sound(at, messages):
+            score.extend(messages)
+            if audio:
+                audio.send(at, messages)
+
+        duet = DuetPerformance(metadata['config'], metadata['music_config'], metadata['seed'],
+                               comparison, sound=sound, prompt=lambda *_, **__: None)
+        origin = time.monotonic()
+        actions = {'raw': duet.raw, 'tick': lambda at, _: duet.tick(at),
+                   'operator_action': lambda at, data: duet.action(at, data['key']),
+                   'stop': lambda at, _: duet.stop(at)}
+        print(f'DUET REPLAY • {directory} • Q stops realtime playback', flush=True)
+        with (directory/'records.jsonl').open(encoding='utf-8') as stream:
+            for line in stream:
+                row = json.loads(line)
+                kind, at = row['kind'], row['t']
+                if kind in actions:
+                    if audio:
+                        while time.monotonic()-origin < at:
+                            audio.health()
+                            if keypress() == 'q':
+                                print('DUET REPLAY STOP • playback interrupted', flush=True)
+                                return
+                            time.sleep(.005)
+                        audio.health()
+                    actions[kind](at, row['data'])
+                elif kind in comparison.kinds:
+                    comparison.check(row)
+    report = dict(recording=str(directory), seed=metadata['seed'], records=dict(comparison.counts),
+                  completed=duet.stopped, mismatches=comparison.mismatch_count+len(comparison.output),
+                  first_difference=comparison.first_difference,
+                  same_source_files=metadata['code_version'] == _recording_version())
+    (output/'verification.json').write_text(json.dumps(report, indent=2, ensure_ascii=False),
+                                            encoding='utf-8')
+    if not report['completed'] or report['mismatches']:
+        raise RuntimeError(f'duet replay did not match, see {output/"verification.json"}')
+    if args.render_performance:
+        first_sound = next((at for at, msg in score if msg[0] == 'n_setn'
+                            and msg[2].startswith('voiceFrequencies')), None)
+        preroll = .05
+        score = sorted([[at+preroll, msg] for at, msg in score], key=lambda row: row[0])
+        end = max([duet.at+preroll, *(at for at, _ in score)])+TAIL_SECONDS
+        score.append([end, ['c_set', 0, 0]])
+        play_scores({'duet': score}, {}, output, render=True, blink=True, check_signal=False,
+                    rms_start=0. if first_sound is None else first_sound+preroll)
+    print(f'DUET REPLAY VERIFIED • {output}', flush=True)
+
+
+def run_duet(args):
+    default = ROOT/'recordings'/('duet' if args.mode == 'live' else 'duet_replay')
+    base = args.acquisition_output if args.mode == 'live' else args.performance_output
+    output = Path(base or default/(time.strftime('%Y%m%d_%H%M%S')+'_'+uuid.uuid4().hex[:6])).resolve()
+    if args.mode == 'live':
+        live_duet(args, output)
+    else:
+        replay_duet(args, output)

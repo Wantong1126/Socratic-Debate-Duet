@@ -24,7 +24,7 @@ ROLES = ('F3', 'F4', 'C3', 'C4', 'P3', 'P4', 'vertical_EOG', 'jaw_EMG')
 
 
 class ParticipantInput:
-    def __init__(self, participant, config, rate, calibration=None):
+    def __init__(self, participant, config, rate, calibration=None, *, recovery_warmup=None):
         if participant not in ('A', 'B') or not np.isfinite(rate) or not 80 < rate <= 2000:
             raise ValueError('participant A/B and supported sample rate required')
         self.participant, self.config, self.rate = participant, config, rate
@@ -33,11 +33,13 @@ class ParticipantInput:
         self.sample_count = self.resets = 0
         self.raw_count = 0
         self.calibration = calibration
+        self.recovery_warmup = recovery_warmup
         self.reason = 'waiting_for_samples'
         self._reset()
 
     def _reset(self):
         a = self.config['analysis']
+        warmup = self.recovery_warmup if self.last_sample is not None else None
         self.window = deque(maxlen=round(self.rate*a['window_seconds']))
         self.times = deque(maxlen=self.window.maxlen)
         self.raw_indices = deque(maxlen=self.window.maxlen)
@@ -46,7 +48,8 @@ class ParticipantInput:
         self.processor = ControlSession(self.rate, a['update_rate_hz'], a['baseline_seconds'], None,
             window_seconds=a['window_seconds'], analysis_low_hz=a['highpass_hz'],
             analysis_high_hz=a['lowpass_hz'], smoothing_seconds=a['smoothing_seconds'],
-            warmup_seconds=a['warmup_seconds'], diagnostics=False, transmit=False,
+            warmup_seconds=a['warmup_seconds'] if warmup is None else warmup,
+            diagnostics=False, transmit=False,
             saturation_abs=a['rail_limit_uv']*a['saturation_fraction'],
             frame_callback=self._feature)
         self.latest = None
@@ -66,6 +69,9 @@ class ParticipantInput:
         self.latest['observed_rate_hz'] = observed
         self.latest['timing_quality'] = ('' if abs(observed/self.rate-1) <=
             a['arrival_rate_tolerance'] else 'sample_rate_mismatch')
+        if self.recovery_warmup is not None:
+            self.processor.frames.clear()
+            self.processor.frame_times.clear()
         if self.calibration and self.calibration.started is not None:
             alpha = np.mean(posterior_alpha_powers(np.asarray(self.processor.feature_buffer), self.rate, a))
             self.calibration.observe(self.times[0], at, self.raw_indices[0], self.raw_indices[-1]+1,
@@ -112,21 +118,28 @@ class ParticipantInput:
             feature=self.latest)
 
 
-def connect_inputs(bindings, *, clock=time.monotonic):
+def connect_inputs(bindings, *, clock=time.monotonic, wait_time=5.0, allow_missing=False,
+                   active_uids=()):
     """Validate all bindings before opening; never allocate by discovery order."""
     from pylsl import local_clock
     from src import window_engine as lsl
     if not bindings:
         raise ValueError('select at least one participant using --stream-name-a/--stream-name-b or --source-id-a/--source-id-b')
-    streams = lsl.list_openbci_lsl()
+    streams = lsl.list_openbci_lsl(wait_time) if wait_time != 5.0 else lsl.list_openbci_lsl()
     # GUI publishers can all use the literal source_id "openbcigui". Names
     # (or name + source ID together) must therefore be usable as selectors.
     selectors = {p: {'source_id': s} if isinstance(s, str) else s
                  for p, s in bindings.items()}
     if any(not any(s.values()) for s in selectors.values()):
         raise ValueError('each participant requires an explicit stream selector')
-    selected = {p: lsl.select_openbci_stream(streams, **s) for p, s in selectors.items()}
-    identities = [s.uid() for s in selected.values()]
+    selected = {}
+    for participant, selector in selectors.items():
+        matches = [stream for stream in streams if all(value is None or
+            getattr(stream, key.replace('stream_name', 'name'))() == value
+            for key, value in selector.items())] if allow_missing else streams
+        if matches or not allow_missing:
+            selected[participant] = lsl.select_openbci_stream(matches, **selector)
+    identities = [*active_uids, *(s.uid() for s in selected.values())]
     if len(set(identities)) != len(identities):
         raise ValueError('A/B must bind different physical LSL streams')
     connections = {}

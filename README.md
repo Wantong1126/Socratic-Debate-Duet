@@ -1,24 +1,25 @@
 # Socratic Debate Duet（SDD）
 
-F2 可用 `python -m src.sdd.mapping_audition --performance --acquire-only --mode live --stream-name-a "participant_A" --stream-name-b "participant_B" --confirm-live-hardware` 静音检查双路输入并保存 A/B 原始数据。请用两个板实际发布的流名称。单人三轮睁闭眼校准已通过合成测试，待真人验证。命令、重放和验收边界见 [F2 分项验收](docs/F2_ACCEPTANCE.md)。
+正式双人入口使用同一个 `python -m src.sdd.mapping_audition` 命令。连接两路 OpenBCI 原始 LSL 流，按终端提示完成 A、B 各自的校准和 alpha 预演，再进入 Winter 双声部演奏。退出会保存双路 raw、阶段、质量和音乐事件。
 
-双人演奏的新需求已整理为 [需求基准](docs/REQUIREMENTS.md) 和 [实现清单](docs/IMPLEMENTATION_PLAN.md)。F1 双声部音乐基础已接入现有入口，当前使用固定控制输入验收。后续会把两路 EEG 及其音乐映射接入演出。下面的单人流程仍可运行。
+```powershell
+$take = Join-Path $PWD "recordings/duet_$(Get-Date -Format yyyyMMdd_HHmmss)"
+python -m src.sdd.mapping_audition --performance --duet --mode live --stream-name-a "participant_A" --stream-name-b "participant_B" --confirm-live-hardware --acquisition-output $take
+# 按 Q 停止后，在同一 PowerShell 运行
+python -m src.sdd.mapping_audition --performance --duet --mode replay --session $take
+```
 
-F1 实时验收：`python -m src.sdd.mapping_audition --performance --mode manual`。离线导出加 `--render-performance`；具体前后对照、试听秒数和验证边界见 [F1 验收说明](docs/F1_ACCEPTANCE.md)。
+流名以实际发布值为准。使用唯一的 source ID 时，可以改用 `--source-id-a` 和 `--source-id-b`。校准按键、停止、录制位置、无声核对与 WAV 导出见 [操作指南](docs/LISTENING_GUIDE.md)。需求、软件验收和现场待验项见 [需求基准](docs/REQUIREMENTS.md) 与 [实现清单](docs/IMPLEMENTATION_PLAN.md)。
 
-F4 单人预演重放：现有入口加 `--performance --alpha-association --mode replay --session`，用带标注的本人 raw 建立普通/增强两态，不依赖 F2 手动采集。前后对照、完整命令与试听秒点见 [F4 分项验收](docs/F4_ACCEPTANCE.md)。下表是仍保留的旧单人入口。
+## 诊断与单人练习
 
-现在做的是单人进入辩论前的练习：先学会“我的活动怎样改变我的声音”。两人辩论、自我声部辨认与 reimagination 是后续研究，当前没有把它们判为完成。
+F1 固定音乐控制、F2 静音采集和标注、F3 概率/速度、F4 单人两态预演、F5 手动手势仍可独立检查。旧单人 raw 继续通过原诊断命令重放。见 [F1 验收](docs/F1_ACCEPTANCE.md)、[F2 分项验收](docs/F2_ACCEPTANCE.md)、[F4 分项验收](docs/F4_ACCEPTANCE.md) 与 [操作指南](docs/LISTENING_GUIDE.md)。
 
-日常只用一个入口：`python -m src.sdd.mapping_audition`。下一次佩戴前先看 [操作指南](docs/LISTENING_GUIDE.md)；算法、时间、接线和已知限制集中在 [技术记录](docs/TECHNICAL_NOTES.md)。
-
-| 当前关系 | 声音变化 | 当前边界 |
+| 单项诊断 | 声音变化 | 当前边界 |
 | --- | --- | --- |
 | CH5/CH6 的 P3/P4 alpha | 连续明亮度 | 已有真人录音；对比度认可，持续最亮仍刺耳 |
 | CH7 垂直 EOG 的眨眼候选 | 一次短暂响度下凹、回弹 | 代码已接通，真人候选可靠性待检验 |
 | CH8 咬肌强度 | A 选弦速率 / B 逐音速率 | 复用个人校准；手动、真实 raw 重算和实时入口已接通，真人待验 |
-
-alpha/blink 分别检查；jaw 使用 performance 引擎。完整双人生理演出仍待集成。
 
 从项目根目录运行最短的试听：
 

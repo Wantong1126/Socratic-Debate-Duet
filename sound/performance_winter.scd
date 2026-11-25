@@ -20,7 +20,7 @@
     SynthDef(name, { |out=0, gate=1, transportAlive=1, outputTrim=0.42,
         reverbMix=0.4, reverbTime=9, noteAttack=0.8, noteRelease=5,
         cutoffHz=1800, resonanceQ=1.1, chordAttack=2.5, chordRelease=6,
-        associationBrightness=0|
+        associationBrightness=0, chordEnabled=1, sensorMuted=0|
         var bank, frequencies, trigger, counter, voices, dry, feedback, echo, effectSend, wet, signal;
         var groups, shade, alive, brightness, basePartials, brightPartials, partialWeights, cutoffGain;
         var weights, tremble, neighborFrequency, trembleDuration, trembleFade;
@@ -49,7 +49,7 @@
         partialWeights = partialWeights * (basePartials.squared.sum / partialWeights.squared.sum).sqrt;
         cutoffGain = Select.kr(associationBrightness, [shade.sqrt, 1]);
         trigger = if(isB) { NamedControl.tr(\noteTrigger, 0) } {
-            Changed.kr(bank) + Impulse.kr(0)
+            (Changed.kr(bank) + Impulse.kr(0)) * chordEnabled
         } * gate;
         if(driftEnabled) {
             driftStep = NamedControl.tr(\driftStep, 0) * gate;
@@ -108,6 +108,6 @@
         } { dry = effectSend };
         signal = XFade2.ar(dry, wet, reverbMix*2-1);
         alive = LagUD.kr(transportAlive, 0.15, 0.5);
-        Out.ar(out, Limiter.ar(LeakDC.ar(signal) * outputTrim * alive, 0.7));
+        Out.ar(out, Limiter.ar(LeakDC.ar(signal) * outputTrim * alive * LagUD.kr(1-sensorMuted, 0.15, 0.5), 0.7));
     });
 };

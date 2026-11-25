@@ -1,6 +1,36 @@
-# 日常操作 — 单人声音关联练习
+# 操作指南
 
-双人开发当前进入 F2 的静音采集与三轮睁闭眼检查：同一入口加 `--performance --acquire-only --mode live`，显式指定 A/B 各自的流名称（`--stream-name-a/b`）或唯一 source_id；加 `--calibrate-participant A` 或 `B` 可检查一人。[完整命令与验收](F2_ACCEPTANCE.md)。本项不播放声音，校准待真人验证，未接入演出。以下为原有单人操作。
+## 正式双人演奏
+
+在整合分支的工作目录运行。确认 Python 依赖已安装、SuperCollider 可用，并在 OpenBCI GUI 为两块板发布不同名称的八通道 EEG LSL，选择原始时序，单位为 µV。CH1–CH6 是 EEG，其中 CH5/CH6 是 P3/P4，CH7 为垂直 EOG，CH8 为咬肌 EMG。安装路径若无法自动找到，可在 PowerShell 设置 `$env:SDD_SCLANG` 为实际的 `sclang.exe`。只需先启动 A 的发布端。B 可以在自己的校准前连接。
+
+```powershell
+$take = Join-Path $PWD "recordings/duet_$(Get-Date -Format yyyyMMdd_HHmmss)"
+python -m src.sdd.mapping_audition --performance --duet --mode live --stream-name-a "participant_A" --stream-name-b "participant_B" --confirm-live-hardware --acquisition-output $take
+```
+
+1. **三轮睁眼 → 闭眼。** 等 A 的滤波和分析窗就绪，默认从该路开始收样后约 32 秒。引导者按空格标记第一轮睁眼，之后每段保持至少约 7–8 秒再按空格。若有效 P3/P4 窗口不足，程序留在本段。结果不可分时按提示重做三轮。
+2. **Alpha 预演。** 当前参与者尝试睁闭眼，听固定音高上的两种 brightness。终端显示 alpha 有效或未知。空格结束预演并开始身体校准。
+3. **咬肌与 EOG。** 初段放松下颌、自然看前方，避免刻意眨眼。随后按文字完成三轮轻咬、放松。程序显示两项各自结果。准备就绪时按空格继续，需补做时按 R。A 完成后轮到 B 重复相同步骤。
+4. **演奏。** B 完成后按空格开始。两个正式声部用普通 brightness。咬肌只改变 A 选弦或 B 逐音速度，确认的眨眼才触发音高动作。终端报告 EEG 候选数量和 hold/muted 等状态。原 LSL outlet 暂停后继续发送可自动恢复；发布端被关闭重建时，按 Q 后重新开一场。
+5. **停止。** 在运行程序的窗口按 Q，或用 Ctrl+C。等终端打印 `DUET STOP`。录音目录包含 `metadata.json`、`records.jsonl` 和 `live.log`。
+
+### 重放与核对
+
+沿用启动时的 `$take`，或设为已有正式录音目录。实时重放使用原时间轴，包含校准时段。按 Q 可提前结束实时播放。
+
+```powershell
+python -m src.sdd.mapping_audition --performance --duet --mode replay --session $take
+python -m src.sdd.mapping_audition --performance --duet --mode replay --session $take --no-audio
+$render = Join-Path $PWD "recordings/duet_render_$(Get-Date -Format yyyyMMdd_HHmmss)"
+python -m src.sdd.mapping_audition --performance --duet --mode replay --session $take --render-performance --performance-output $render
+```
+
+`--no-audio` 快速核对软件输出，无需 LSL 或 SuperCollider。完整重放会生成 `verification.json`，WAV 导出另有 `duet.wav` 与 `manifest.json`。若该场只做到部分阶段，保存和重放仍以实际退出点为止。
+
+## F1–F5 诊断与旧录音
+
+`--performance --acquire-only` 用于静音检查双路输入，`--calibrate-participant A` 或 `B` 用于单人三轮睁闭眼标注。F2 旧录音沿用静音重放命令。F4 单人两态预演使用 `--performance --alpha-association`。见 [F2 分项验收](F2_ACCEPTANCE.md) 与 [F4 分项验收](F4_ACCEPTANCE.md)。
 
 只用 `python -m src.sdd.mapping_audition` 这一个入口。从 `D:\sdd-sonification` 运行；每次开始和结束都会打印实际目录。目录已存在时生成 retry 新目录。
 

@@ -35,7 +35,10 @@ class BodyProcessor:
         self.event_seq = 0
         self.reset()
 
-    def reset(self):
+    def reset(self, *, keep_calibration=False):
+        if keep_calibration:
+            calibration = (self.baseline, self.relax, self.active, self.bounds,
+                           self.scale, self.calibration_reason)
         c = self.config
         self.filter = StreamingEEGPreprocessor(self.rate, EEGFilterConfig(
             highpass_hz=c['highpass_hz'], lowpass_hz=c['lowpass_hz'],
@@ -58,6 +61,10 @@ class BodyProcessor:
         self.last_event_end = -math.inf
         self.last_time = None
         self.suppress_until = -math.inf
+        self.quality_reason = 'window_pending'
+        if keep_calibration:
+            (self.baseline, self.relax, self.active, self.bounds,
+             self.scale, self.calibration_reason) = calibration
 
     def short_gap(self, at):
         """Invalidate a short missing interval without discarding frozen calibration."""
@@ -112,7 +119,7 @@ class BodyProcessor:
             self.bounds = [exit_, enter]
         self.calibration_reason = ''
 
-    def add_sample(self, value, at, phase):
+    def add_sample(self, value, at, phase, *, events_enabled=True):
         c = self.config
         self.last_time = at
         good = np.isfinite(value) and abs(value) < self.rail
@@ -144,6 +151,7 @@ class BodyProcessor:
         if at < self.suppress_until:
             reason = reason or 'timestamp_gap_recovery'
             quality_ok = False
+        self.quality_reason = reason
         if quality_ok and phase == 'calibration_baseline' and self.name == 'blink' and self.bounds is None:
             self.baseline.append(y)
         rms = float(np.sqrt(np.mean(np.square(self.filtered))))
@@ -152,7 +160,7 @@ class BodyProcessor:
                 self.relax.append(rms)
             elif phase == 'calibration_bite':
                 self.active.append(rms)
-        if self.name == 'blink' and self.bounds is not None:
+        if events_enabled and self.name == 'blink' and self.bounds is not None:
             amplitude = abs(y)
             if not quality_ok:
                 self.cancel_event(at, reason)

@@ -121,19 +121,21 @@ def calibrate_alpha(observations, spans, settings):
     """Use disjoint, validated windows wholly inside each labelled class."""
     evidence = {}
     for condition in ('eyes_open', 'eyes_closed'):
-        start, end = spans[condition]
-        first = start+settings.calibration_guard_seconds
-        last = end-settings.calibration_guard_seconds
+        label_ranges = spans[condition]
+        intervals = [label_ranges] if isinstance(label_ranges, tuple) else label_ranges
         windows = []
-        for obs in observations:
-            if (obs.power_uv2 is not None and obs.window_start >= first and obs.sampled_at <= last
-                    and (not windows or obs.window_start > windows[-1].sampled_at)):
-                windows.append(obs)
+        for start, end in intervals:
+            first = start+settings.calibration_guard_seconds
+            last = end-settings.calibration_guard_seconds
+            for obs in observations:
+                if (obs.power_uv2 is not None and obs.window_start >= first and obs.sampled_at <= last
+                        and (not windows or obs.window_start > windows[-1].sampled_at)):
+                    windows.append(obs)
         coverage = sum(obs.sampled_at-obs.window_start for obs in windows)
         if coverage < settings.minimum_valid_seconds:
             raise ValueError(f'alpha calibration: {condition} has only {coverage:.2f}s of valid support '
                              f'(need {settings.minimum_valid_seconds:g}s)')
-        evidence[condition] = dict(label_range_seconds=[start, end],
+        evidence[condition] = dict(label_range_seconds=list(label_ranges),
             used_window_ranges_seconds=[[obs.window_start, obs.sampled_at] for obs in windows],
             valid_seconds=coverage,
             percentile_uv2=float(np.percentile([obs.power_uv2 for obs in windows],

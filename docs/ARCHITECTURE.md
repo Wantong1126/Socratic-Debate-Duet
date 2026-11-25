@@ -25,13 +25,28 @@ summary and raw-recomputation playback. `src/sdd/music_mapping.py` owns continuo
 sound controls; `src/sdd/blink_protocol.py` owns the finite event extension.
 Processing config stays in metadata.config; sound config is separate.
 
-## Current entry points
+## Formal duet
 
-- F2 input check: `python -m src.sdd.mapping_audition --performance --acquire-only --mode live/replay ...`. `duet_acquisition.py` reuses shared LSL selection, independent `ControlSession` instances, and existing recorder/replay. It records raw inputs and quality without starting audio. Manual calibration and phase routing remain pending; see [acceptance](F2_ACCEPTANCE.md).
-- Daily use: `python -m src.sdd.mapping_audition --association-check all ...`.
+```text
+Two explicit LSL bindings / recorded raw
+  -> DuetSignals (one instance per person: EEG, P3/P4, EOG, EMG)
+  -> DuetPerformance (eyes, alpha preview, body calibration, performance, stop)
+  -> PerformanceScheduler + PerformanceEngine (music clocks, holds, pitch events)
+  -> time-tagged scsynth messages / the same Winter synths in NRT
+```
+
+`mapping_audition --performance --duet` uses this chain for live and raw replay. `duet_acquisition.py` handles stream selection and causal EEG frames. `duet_signals.py` decides quality and prepares independent inputs using `PosteriorAlpha`, `BodyProcessor`, and personal EEG baselines. `duet_performance.py` owns stage transitions, calibration evidence, and clock-stamped recording. In preview, it opens one sustained association pad for the active participant and enables only their alpha mapping.
+
+`PerformanceScheduler` handles A's integrated selection clock, B's five-second selection clock, B's integrated note clock, and the formal A/B health table. `PerformanceEngine` owns voicing, independent selection RNGs, the drift handoff, and tremble return. Winter uses the same SynthDef for real-time and offline audio. Per-voice sensor mute is distinct from the audio process heartbeat and shutdown fade in `duet_audio.py`.
+
+The live writer records raw samples with original LSL stamps and per-inlet mapped times, operator actions, and logical ticks. Replay feeds those inputs through the same stage, feature, scheduler, and engine code, then checks the regenerated decisions and OSC commands against the recorded outputs. Replay uses the session's processing and music settings and seed.
+
+## Diagnostics
+
+- F2 input check: `python -m src.sdd.mapping_audition --performance --acquire-only --mode live/replay ...`. It records raw and quality without starting audio. Live single-person manual eye calibration is available in this entry point. [F2 acceptance](F2_ACCEPTANCE.md)
+- F1/F3/F4/F5 music checks use the same `performance.py` and Winter instrument. Older individual `--association-check alpha` and `--association-check blink` recordings use the legacy single-person engine.
 - Original mapping-audition menu and `--alpha-check-output` remain supported.
 - Audio development tools: `scripts/dev/`; see its README for two explicit uses.
-- Only the five current Synth/receiver/preset files remain in `sound/`.
 
 Obsolete demos, alternate acquisition paths and their tests/docs/configs are
 deleted, not wrapped or archived in the worktree. Git retains committed history.

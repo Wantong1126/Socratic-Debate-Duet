@@ -1,6 +1,6 @@
 # SDD 实现清单与验收对应
 
-更新：2026-11-21（本次重写 F5 的声音定义与音频交付要求）。需求来源：[需求基准](REQUIREMENTS.md)。本文是目标实施顺序，不表示已有功能。旧实现事实仍见 [架构](ARCHITECTURE.md) 与 [技术记录](TECHNICAL_NOTES.md)。
+更新于 2026-11-26。需求来源见 [需求基准](REQUIREMENTS.md)。实现边界见 [架构](ARCHITECTURE.md) 与 [技术记录](TECHNICAL_NOTES.md)。
 
 ## 1. 工作规则
 
@@ -13,20 +13,18 @@
 
 ## 2. 文件与职责
 
-下面的新文件名是拟议位置，尚未创建；若实现时合并职责，应保持边界清晰并更新本表。
-
-| 职责 | 当前可复用位置 | 拟议改动 |
+| 职责 | 当前实现 | 边界 |
 | --- | --- | --- |
-| 双路输入与连接 | src/window_engine.py；src/sdd/mapping_audition.py 的 connect_live | 提取/复用连接逻辑；为 A/B 分别绑定流和处理器，避免复制 LSL 发现与时间逻辑 |
-| EEG 特征 | src/eeg_preprocessing.py；src/eeg_control_session.py；src/eeg_control_features.py；src/sdd/audition_features.py | 复用六通道功率与因果滤波；每通道独立有效性、本人基线；alpha 建立双类校准及两态判定 |
+| 双路输入与连接 | src/window_engine.py、src/sdd/duet_acquisition.py | 显式绑定独立 A/B outlet，复用 LSL 发现与时间映射 |
+| EEG 特征 | src/sdd/duet_signals.py、src/eeg_preprocessing.py、src/eeg_control_session.py、src/sdd/alpha_brightness.py | 复用六通道功率与因果滤波。每人分别维护质量、EEG 基线和 alpha 两态 |
 | EOG/EMG | src/sdd/association_features.py | 保留独立原始列、滤波与候选事件；EMG 输出只成为 speed 输入；禁止 EEG 低通误用于 EMG |
-| 音乐决策 | src/sdd/music_mapping.py；src/sdd/performance.py | 保留旧录音兼容；PerformanceEngine/ParticipantState 维护独立音组、逐音与 brightness 目标；已支持按已归一化能量抽组，真实基线与 speed 接入待完成 |
-| 调度与事件仲裁 | src/sdd/session_runtime.py；src/sdd/blink_protocol.py | 新增或提取 performance_scheduler.py，维护 A 选弦、B 5 秒选组、B 逐音时钟和事件优先级 |
-| 最终流程与阶段 | src/sdd/mapping_audition.py；src/sdd/association_check.py；src/sdd/performance.py | F1 已从现有入口 --performance 调用统一音乐引擎；校准、关联建立和演出阶段待 F2/F7 接入 |
-| OSC 与接收 | src/sonification/protocol.py；sound/eeg_organism_v2_receiver.scd；sound/music_audition_control.scd | 明确参与者目标、会话、控制序号、事件 ID 与新鲜度；扩展双人路由，不把 A/B bank 当参与者 |
+| 音乐决策 | src/sdd/performance.py | PerformanceEngine 维护独立音组、逐音、brightness 和短音高动作 |
+| 调度与事件仲裁 | src/sdd/performance.py 中的 PerformanceScheduler | A 选弦、B 五秒选组和 B 逐音时钟。正式阶段增加共享保持和事件门控 |
+| 正式流程与阶段 | src/sdd/mapping_audition.py、src/sdd/duet_performance.py | 正式 live 与 replay 共用阶段、信号处理和引擎 |
+| OSC 与接收 | src/sdd/duet_audio.py、sound/performance_winter.scd | 按时标打包，传感器质量与音频进程心跳独立 |
 | 音频 | sound/performance_winter.scd；现有 preset/support | A 持续和弦与独立 B 逐音声部；A drift 整组接替干声并保留空间尾音，B tremble 邻音交叉淡化 |
 | 参数 | config/live_eeg.toml；config/association_check.json；config/performance.json；现有声音配置 | F1 音组、频谱端点、固定速率与包络已集中；输入/分析与后续状态参数待相应阶段；保留旧数据解释 |
-| 记录/重放 | src/sdd/session_recorder.py；src/sdd/replay_source.py | 记录双人身份、校准标记、质量、概率选择、随机种子、实际应用时刻和事件生命周期 |
+| 记录/重放 | src/sdd/session_recorder.py、src/sdd/duet_performance.py；旧重放 src/sdd/replay_source.py | 同一时间轴记录双人 raw、标注、质量、随机种子、选组和音高事件。按记录时钟重算并比对 |
 
 ## 3. 实现顺序
 
@@ -57,9 +55,9 @@
 
 ### F2 — 双人采集、校准与阶段
 
-状态：独立双路采集与重放已验证；USB 断开不影响另一路，插回恢复失败暂缓。三轮手动校准及样本检查通过合成测试，待真人验收；EMG 校准和演出阶段仍待实现。详见 [F2 分项验收与命令](F2_ACCEPTANCE.md)。
+状态：独立双路采集、三轮标注、咬肌校准及演出阶段已接通。正式入口原 outlet 暂停和恢复通过合成 LSL 验证。重建 outlet 后需新开一场，真人双板佩戴待验。旧诊断见 [F2 分项验收与命令](F2_ACCEPTANCE.md)。
 
-2026-11-18：静音入口 `--performance --acquire-only --mode live/replay` 使用 `duet_acquisition.py`，复用 `window_engine` 发现/选择、`ControlSession` 因果处理及 `SessionRecorder` / `ReplaySource`。保存独立时钟映射、原始八列、参与者身份与质量；单人可独立检查。三轮手动睁闭眼校准记录阶段和有效样本范围，并用当次信号计算 energy 基线和 alpha 统计。F3–F6 仍待接入。
+静音入口 `--performance --acquire-only --mode live/replay` 复用 `window_engine`、`ControlSession`、`SessionRecorder` 和 `ReplaySource`。它保存独立时钟映射、原始八列、参与者身份与质量，支持单人独立检查。正式入口使用当场三轮睁闭眼及有效样本范围计算个人 energy 基线和 alpha 统计。
 
 官方 GUI 的 source_id 可相同，可用 `--stream-name-a/b` 指定 A/B，并可与 source_id 联合筛选。诊断模式固定到已解析的 outlet；上游重建 outlet 后需重新运行采集命令。GUI 暂停/恢复已实测。拔掉 A 的 USB dongle 时 B 继续收样，A 插回后手动恢复失败。详见 F2 分项说明。
 
@@ -79,7 +77,7 @@
 
 ### F3 — 能量概率、咬肌 speed 与三个音乐时钟
 
-状态：有效能量抽选及咬肌 speed 的三个独立时钟已实现。复用 CH8 的个人放松/活动校准；新增手动、原始录音重算及实时 speed 检查。真人六路 EEG 基线与整场阶段接入仍待完成，speed 检查使用等概率 EEG 来隔离速度作用。
+状态：个人六路 EEG 基线、能量抽选和三个独立时钟已进入正式演奏。CH8 复用个人放松/活动校准。手动、原始录音重算及实时 speed 检查保留。
 
 对应：SEL-01/02/03、SPD-01/02/03、B-01/02/03、RT-03。
 
@@ -111,13 +109,13 @@ python -m src.sdd.mapping_audition --performance --mode replay --session config/
 | 6.2–7.8 秒（A） | 4.04 秒已换组，听持续低弦是否从 D3 起的和弦变为 C3 起的和弦，改后留意 E4；不是一次亮度或速度切换 |
 | 13.2–15.4 秒（B） | 12.04 秒抽组，12.64 秒下一音才生效；比较 E5→G5 与 G4→D5，音符间隔仍为 1.4 秒 |
 
-首项历史验证：6 项新增、96 项全量测试通过（UDP 回环在沙箱外通过）。原对照 WAV 已按作者要求删除，合成 fixture 与测试保留。当前咬肌 speed 复用 CH8 因果处理和个人校准，A/B 时钟与 B 五秒抽组、0.3 秒概率刷新已接入 PerformanceScheduler；102 项测试通过，真实 CH8 raw 重算和合成实时音频链路通过。B 音符槽位为 36，覆盖 5 音/秒及现有 release 的重叠。手动速度对照及实时/重放命令见操作指南末节。下一项是将 F2 的个人 EEG 基线和正式阶段接到同一调度器，再做双人佩戴验收；speed 检查当前固定 EEG 概率。
+历史诊断保留合成 fixture 与测试。真实 CH8 raw 重算和合成实时音频链路已验证。B 音符槽位为 36，覆盖 5 音/秒及现有 release 的重叠。speed 诊断用固定 EEG 概率观察速度。手动速度对照见 [操作指南](LISTENING_GUIDE.md)。
 
 ### F4 — Alpha 两态 brightness
 
-状态：首项「个人双类校准 → 两态判定 → 固定频谱目标」已接通单人预演重放，软件、离线 WAV 和实时播放入口已验证；扬声器听感待验收。详见 [F4 分项验收](F4_ACCEPTANCE.md)。
+状态：两态 alpha 用于个人预演。已验证 A/B 各自预演和转入普通 brightness，扬声器听感待验收。单人重放见 [F4 分项验收](F4_ACCEPTANCE.md)。
 
-2026-11-18：`--performance --alpha-association --mode replay` 复用带标注的 A 原始记录，首对睁/闭标签只作拟合，之后仅以 P3/P4 因果功率判定。使用同一 Winter pad；只在预演路径启用分音权重目标，不用提示控制声音、不触发眨眼、不创建 B 声部。留出的后段已用相同和弦、声部、包络和空间参数渲染连续版与两态版。F2 的三轮手动采集、A/B 实时关联衔接、进入演出时锁回普通态仍未接通。
+单人 `--performance --alpha-association --mode replay` 复用带标注的 A 原始记录，首对睁/闭标签用于拟合，其余段按 P3/P4 因果功率判定。留出的后段用相同和弦、声部、包络和空间参数渲染连续版与两态版。正式入口分别使用 A/B 的三轮记录拟合，按顺序为每人播放一个固定和弦的 Winter 预演声部。
 
 对应：AL-01/02/03/04、ST-01/02/04、CAL-02、RT-01/02；阶段与现场要求仅验证本分项涉及的路径。
 
@@ -207,7 +205,7 @@ WAV 为 48 kHz 双声道，无削波，末尾 0.3 秒静音。用独立的干声
 
 ### F6 — 局部无效、保持、静音与恢复
 
-状态：待实现。
+状态：已接入正式演奏并通过可控时钟测试。
 
 对应：HL-01/02/03/04、SEL-03、EVT-A5、ST-04。
 
@@ -222,9 +220,11 @@ WAV 为 48 kHz 双声道，无削波，末尾 0.3 秒静音。用独立的干声
 
 验收：逐项核对需求状态表，包括双方同时全无效；B 静音条件明确，A 不因 B 缺失而错误静音；恢复不爆发补播或重复事件。
 
+2026-11-26 可控时钟覆盖四种状态、部分 EEG 无效、合法零、首次静音、EOG/EMG 局部异常、手势回返和恢复。Winter 分轨渲染中，A 在 B 静音窗口仍有输出，B 在该窗口的样本为零，恢复后重新出声。另用实际 SuperCollider 进程分别验证正常退出、主机心跳中断时淡出退出，以及 scsynth 停止时的独立失联记录。
+
 ### F7 — 完整流程、扬声器听感与当前操作说明
 
-状态：待实现、待双人现场验证。
+状态：正式 live、录制、退出、raw replay 已接通。双人现场验收待做。
 
 对应：全部需求。
 
@@ -233,6 +233,10 @@ WAV 为 48 kHz 双声道，无削波，末尾 0.3 秒静音。用独立的干声
 - 更新 README、LISTENING_GUIDE、ARCHITECTURE 与 TECHNICAL_NOTES 为最终实现事实。
 - 用扬声器共同混音检查 A/B 可辨识、事件清晰、brightness 反差与弱起音/持续流动。
 - 单人、合成输入与双人真人证据分开记录；不能用软件测试代替真人眨眼准确性与听感。
+
+2026-11-26 Windows 合成验收从正式 CLI 运行两路 250 Hz LSL 与 SuperCollider。A 在 B 尚未发布时完成 alpha 预演。两人共收齐 12 个睁闭眼段，EOG 和咬肌各两份校准通过。前后两段分别核对了 B 断流静音和 A 断流导致 B 循环保持，原 outlet 恢复后继续。按 Q 结束并保存原始样本 A 60,960、B 36,920。使用这些 raw、原时钟与 seed 8 重放，10 次选组、45 个 B 普通单音、15 条眨眼候选记录和 69 批音乐命令均逐项一致。接受的音高动作是 A drift 与 B tremble 各 4 次。
+
+重放的双声道 WAV 为 48 kHz，峰值 0.0423（满幅为 1），末尾 0.3 秒为零。A/B 预演在固定和弦上，600–2100 Hz 能量占 70–2100 Hz 的比例分别从 2.8% 到 28.1%、2.5% 到 26.6%。正式阶段两个声部重置普通 brightness，未输出后续 alpha 控制。123 项全量测试通过，F1 固定控制、F2 旧双路 raw、F3 选组/咬肌诊断、F4 旧单人 raw、F5 手动三版输出均通过 CLI 回归。现场仍需双人佩戴、扬声器合奏听感、真人眨眼准确率及动作到声音的回环延迟测量。
 
 ## 4. 最小验收清单
 
@@ -256,12 +260,12 @@ WAV 为 48 kHz 双声道，无削波，末尾 0.3 秒静音。用独立的干声
 | --- | --- | --- |
 | F0 需求与方案 | 完成 | 本文与 REQUIREMENTS.md；已纳入本轮最新回复 |
 | F1 双声部基础 | 实现/软件与音频验证通过，待试听 | performance.py、performance.json、现有核心；[验收与命令](F1_ACCEPTANCE.md) |
-| F2 双人采集/校准/阶段 | 双路采集/重放通过；USB 插回恢复暂缓；三轮标注和样本检查通过合成测试，真人及阶段接入待做 | duet_acquisition.py、duet_calibration.py；[验收与命令](F2_ACCEPTANCE.md) |
-| F3 概率与时钟 | 抽选、咬肌速率与三个时钟软件通过；真人完整演出及听感待验 | performance.py 中 PerformanceScheduler、RateClock；见操作指南 |
-| F4 alpha 两态 | 单人预演重放、两态和频谱验证通过；待作者试听及 F2 实时校准/演出切换 | `alpha_brightness.py`、`alpha_association.py`；[验收与命令](F4_ACCEPTANCE.md) |
+| F2 双人采集/校准/阶段 | 采集、校准、重放与正式阶段接通。原 outlet 暂停可恢复，发布端重建后重启会话。真人佩戴待验 | duet_acquisition.py、duet_calibration.py；[验收与命令](F2_ACCEPTANCE.md) |
+| F3 概率与时钟 | 本人基线、咬肌与三个演奏时钟接通。真人完整演出及听感待验 | performance.py 中 PerformanceScheduler、RateClock |
+| F4 alpha 两态 | 单人重放及双流中的个人预演、正式普通亮度切换已接通。真人听感待验 | `alpha_brightness.py`、`alpha_association.py`；[验收与命令](F4_ACCEPTANCE.md) |
 | F5 音高事件 | A/B 手动事件及 WAV 已验证，待试听与真人检测 | `performance.py`、`performance_winter.scd`；见本节试听记录 |
-| F6 无效与恢复 | 待实现 | 无 |
-| F7 集成与双人验收 | 待实现 | 无 |
+| F6 无效与恢复 | 调度状态表、手势回返和恢复通过可控时钟测试 | `PerformanceScheduler`、`PerformanceHealthTests` |
+| F7 集成与双人验收 | 正式 live 和 raw replay 接通。真人双人现场待验 | `duet_performance.py`、`duet_signals.py`、`duet_audio.py`；[操作指南](LISTENING_GUIDE.md) |
 
 
 2026-11-16 ????????????? A/B ???????? B ?????????????????????????? F1_ACCEPTANCE.md???????????
