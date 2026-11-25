@@ -24,7 +24,7 @@
 | 调度与事件仲裁 | src/sdd/session_runtime.py；src/sdd/blink_protocol.py | 新增或提取 performance_scheduler.py，维护 A 选弦、B 5 秒选组、B 逐音时钟和事件优先级 |
 | 最终流程与阶段 | src/sdd/mapping_audition.py；src/sdd/association_check.py；src/sdd/performance.py | F1 已从现有入口 --performance 调用统一音乐引擎；校准、关联建立和演出阶段待 F2/F7 接入 |
 | OSC 与接收 | src/sonification/protocol.py；sound/eeg_organism_v2_receiver.scd；sound/music_audition_control.scd | 明确参与者目标、会话、控制序号、事件 ID 与新鲜度；扩展双人路由，不把 A/B bank 当参与者 |
-| 音频 | sound/eeg_harmonic_field_v2_core.scd；现有 preset/support | A 持续和弦与独立 B 逐音声部；A drift 整组逐格重触发及 release 尾音池，B tremble 邻音交叉淡化；分离音符起落、控制过渡与事件生命周期 |
+| 音频 | sound/performance_winter.scd；现有 preset/support | A 持续和弦与独立 B 逐音声部；A drift 整组接替干声并保留空间尾音，B tremble 邻音交叉淡化 |
 | 参数 | config/live_eeg.toml；config/association_check.json；config/performance.json；现有声音配置 | F1 音组、频谱端点、固定速率与包络已集中；输入/分析与后续状态参数待相应阶段；保留旧数据解释 |
 | 记录/重放 | src/sdd/session_recorder.py；src/sdd/replay_source.py | 记录双人身份、校准标记、质量、概率选择、随机种子、实际应用时刻和事件生命周期 |
 
@@ -134,7 +134,7 @@ python -m src.sdd.mapping_audition --performance --mode replay --session config/
 
 ### F5 — A drift、B tremble 与优先级
 
-状态：A drift 和 B tremble 已通过自动检查及手动事件的 Winter WAV 渲染，待作者试听和真人检测验收。
+状态：作者已试听并认可 B tremble。A drift 已按试听反馈调整干声与空间尾音的衔接，重新渲染待试听。真人检测待验收。
 
 对应：EVT-01、EVT-A1/A2/A3/A4/A5/A6、EVT-B1/B2、ST-01。
 
@@ -163,9 +163,9 @@ python -m src.sdd.mapping_audition --performance --mode replay --session config/
 3. 对 S1 再做一次相同操作，得到更低的整组音 S2。
 4. 按表中时间依次齐奏 S0、S1、S2、S1、S0。返回直接复用保存的音高数组，保证最终精确回到原音区和排列。只使用当前和弦音，不能把共同五声音阶中不属于该和弦的音加进来。
 
-声音衔接使用每次新起音和上一组音的自然 release：下一组开始时，上一组继续衰减并重叠。A drift 不加连续滑音，也不用额外的整组交叉淡化代替重新起音。沿用当前 Winter pad 的声源、频谱和空间感；普通 A 的慢起音与 drift 的事件起音分开，不能让现有 2.5 秒 attack 把整个 0.5 秒动作吞掉。必要的短事件 attack 只作用于 drift，不重调已经选择的基础音色。
+同一个 Winter A 声部逐格重奏整组音。每格接替干声，前一组在约 8 ms 内从干声淡出，delay 和 reverb 保有已接收的声音。手势内效果器返回的电平降到平时的 30%，回到原排列时恢复。每格事件起音仍为 20 ms，普通和弦使用原有包络。
 
-在 0.5 秒内只暂缓 A 的新和弦和参数更新，B 独立继续；再次眨眼忽略，不排队。返回 S0 后解除暂缓，使用 A 最新的待用目标。所有旧尾音仍以触发时的音高自然释放，不能因新和弦到来而被改音高或硬切；尾音不延长不应期。每次齐奏的包络要能独立重叠，不能因为音符存储槽被复用而截断前一次声音。
+在 0.5 秒内只暂缓 A 的新和弦和参数更新，B 独立继续。期间再次眨眼忽略。返回 S0 时不应期结束，保留 40 ms 的原排列起音，再应用最新待用目标。旧空间尾音保持原音高自然衰减。
 
 #### B：当前单音向下到一个和弦音，然后回来
 
@@ -195,7 +195,7 @@ F5 的输出必须包含以下三个实际 WAV 文件及可点击路径，不能
 
 #### 试听记录
 
-使用 `python -m src.sdd.mapping_audition --performance --mode manual --blink-acceptance --render-performance`，通过同一个 `PerformanceEngine` 显式设置音组、输入手动事件。三份本机 WAV 位于 `reports/sdd_v1/f5_acceptance/guide_6ead151/`。8.00 秒从配置的第 1 组切到第 4 组，B 在下一正常音采用新组。16.24 秒停止新增演奏，保留约 24 秒的收尾。
+使用 `python -m src.sdd.mapping_audition --performance --mode manual --blink-acceptance --render-performance`，通过同一个 `PerformanceEngine` 显式设置音组、输入手动事件。新版 WAV 位于 `reports/sdd_v1/f5_acceptance/a_drift_foreground/`，前版对照在 `reports/sdd_v1/f5_acceptance/guide_6ead151/`。8.00 秒从配置的第 1 组切到第 4 组，B 在下一正常音采用新组。16.24 秒停止新增演奏，保留约 24 秒的收尾。
 
 | 文件 | WAV 秒点与音符 |
 | --- | --- |
@@ -203,7 +203,7 @@ F5 的输出必须包含以下三个实际 WAV 文件及可点击路径，不能
 | `B_tremble.wav` | 3.75–3.87 秒 E5→C5→E5，9.76–9.88 秒 E5→D5→E5。第二次返回后接续正常音序。 |
 | `AB_blink.wav` | A 在 4.00–4.50 和 11.00–11.50 秒做相同的整组动作，B 在 4.24 和 11.24 秒照常发新音。B 在 6.60–6.72 秒做 A4→G4→A4，9.52–9.64 秒做 E5→D5→E5。 |
 
-A 事件起音 20 ms，各格用 Winter A 的 6 秒 release。B 在当前音的包络内用两次 20 ms 交叉淡化，整段约 120 ms。WAV 为 48 kHz 双声道，峰值低于削波，末尾 0.3 秒静音。已用频谱核对低音与 B 邻音。120 项自动测试通过，F1 诊断和 F4 预演对照与 `main` 的 WAV 逐采样一致。
+WAV 为 48 kHz 双声道，无削波，末尾 0.3 秒静音。用独立的干声渲染核对前一格退出，用完整 WAV 核对低音下移。B 独奏的新旧 WAV 逐字节相同。120 项自动测试通过。
 
 ### F6 — 局部无效、保持、静音与恢复
 

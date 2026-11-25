@@ -1,4 +1,3 @@
-~winterDriftBus = 16;
 ~winterPartials = Array.fill(6, { |index| (index+1) ** -1.65 });
 
 ~winterTone = { |frequency, partials|
@@ -17,20 +16,21 @@
 // Persistent role synths: immutable pitch per overlapping envelope, shared FX.
 ~winterField = { |name, role, blinkEnabled=false|
     var isB = role == \B, capacity = if(role == \B) { 36 } { 6 };
+    var driftEnabled = blinkEnabled and: { isB.not };
     SynthDef(name, { |out=0, gate=1, transportAlive=1, outputTrim=0.42,
         reverbMix=0.4, reverbTime=9, noteAttack=0.8, noteRelease=5,
         cutoffHz=1800, resonanceQ=1.1, chordAttack=2.5, chordRelease=6,
         associationBrightness=0|
-        var bank, frequencies, trigger, counter, voices, dry, feedback, echo, wet, signal;
+        var bank, frequencies, trigger, counter, voices, dry, feedback, echo, effectSend, wet, signal;
         var groups, shade, alive, brightness, basePartials, brightPartials, partialWeights, cutoffGain;
-        var chordHold, weights, tremble, neighborFrequency, trembleDuration, trembleFade;
+        var weights, tremble, neighborFrequency, trembleDuration, trembleFade;
+        var driftStep, driftAttack, dryEpoch, ambienceLevel;
         bank = NamedControl.kr(\voicingBank, 0);
         frequencies = Select.kr(bank, [
             NamedControl.kr(\voiceFrequenciesA, 65.41!6),
             NamedControl.kr(\voiceFrequenciesB, 65.41!6)
         ]);
-        chordHold = if(blinkEnabled and: { isB.not }) { NamedControl.kr(\chordHold, 1) } { 1 };
-        weights = if(blinkEnabled and: { isB.not }) {
+        weights = if(driftEnabled) {
             Select.kr(bank, [NamedControl.kr(\voiceWeightsA, [1,1,1,1,0,0]),
                 NamedControl.kr(\voiceWeightsB, [1,1,1,1,0,0])])
         } { 1!6 };
@@ -51,20 +51,34 @@
         trigger = if(isB) { NamedControl.tr(\noteTrigger, 0) } {
             Changed.kr(bank) + Impulse.kr(0)
         } * gate;
+        if(driftEnabled) {
+            driftStep = NamedControl.tr(\driftStep, 0) * gate;
+            driftAttack = NamedControl.kr(\driftAttack, 0.02);
+            trigger = trigger.max(driftStep);
+            dryEpoch = PulseCount.kr(driftStep);
+            ambienceLevel = Ramp.kr(1 - (0.7 * NamedControl.kr(\driftFocus, 0)), 0.025);
+        };
         counter = (PulseCount.kr(trigger)-1) % capacity;
         voices = Array.fill(capacity, { |slot|
             var hit, pitches, env, filterEnv, tone, holdGate, gains, count;
+            var voiceAttack = if(isB) { noteAttack } { chordAttack }, directGain = 1;
             hit = trigger * ((counter-slot).abs < 0.5);
             pitches = Latch.kr(frequencies, hit);
-            holdGate = if(isB) { Trig1.kr(hit, 1.6) } { ((counter-slot).abs < 0.5) * gate * chordHold };
+            if(driftEnabled) {
+                // Earlier pitches leave the direct mix; the shared delay and reverb keep ringing.
+                var voiceEpoch = Latch.kr(dryEpoch, hit);
+                directGain = Ramp.kr((voiceEpoch-dryEpoch).abs < 0.5, 0.008);
+                voiceAttack = Latch.kr(Select.kr(driftStep, [chordAttack, driftAttack]), hit);
+            };
+            holdGate = if(isB) { Trig1.kr(hit, 1.6) } { ((counter-slot).abs < 0.5) * gate };
             env = EnvGen.kr(Env.adsr(
-                if(isB) { noteAttack } { chordAttack },
+                voiceAttack,
                 if(isB) { 1 } { 2 },
                 if(isB) { 0.85 } { 0.9 },
                 if(isB) { noteRelease } { chordRelease }, curve: \sine), holdGate);
             filterEnv = EnvGen.kr(Env([0,1,0.3], [1.2,2.5], \sine), hit);
             count = if(isB) { 1 } { if(blinkEnabled) { 6 } { 4 } };
-            gains = if(blinkEnabled and: { isB.not }) { Latch.kr(weights, hit) } { weights };
+            gains = if(driftEnabled) { Latch.kr(weights, hit) } { weights };
             tone = Mix(Array.fill(count, { |n|
                 ~winterTone.value(pitches[n], partialWeights) * gains[n] / if(isB) { 1 } { 2 }
             }));
@@ -76,35 +90,24 @@
                 tone = (tone * (1-mix)) + (neighbor * mix);
             };
             tone = ~winterFilter.value(tone, filterEnv, cutoffHz, resonanceQ, cutoffGain);
-            Pan2.ar(tone * env, if(isB) { 0.08 } { (slot%3-1)*0.25 })
+            Pan2.ar(tone * env * directGain, if(isB) { 0.08 } { (slot%3-1)*0.25 })
         });
         dry = Mix(voices) * if(isB) { 0.009 } { 0.018 };
-        if(blinkEnabled and: { isB.not }) { dry = dry + In.ar(~winterDriftBus, 2) };
         feedback = LocalIn.ar(2);
         echo = DelayC.ar(dry + (feedback * 0.35), 0.7, [0.45,0.65]);
         echo = LPF.ar(HPF.ar(echo, 180), 2600);
         LocalOut.ar(echo);
-        dry = dry + (echo * 0.32);
-        wet = GVerb.ar(dry.sum*0.5, 60, reverbTime, 0.65, 0.5,
+        effectSend = dry + (echo * 0.32);
+        wet = GVerb.ar(effectSend.sum*0.5, 60, reverbTime, 0.65, 0.5,
             30, 0, 0.12, 0.65, 80);
         wet = LPF.ar(HPF.ar(wet, 150), 3500);
+        if(driftEnabled) {
+            // Keep the effects fed; turn down only their audible return during the gesture.
+            dry = dry + (echo * 0.32 * ambienceLevel);
+            wet = wet * ambienceLevel;
+        } { dry = effectSend };
         signal = XFade2.ar(dry, wet, reverbMix*2-1);
         alive = LagUD.kr(transportAlive, 0.15, 0.5);
         Out.ar(out, Limiter.ar(LeakDC.ar(signal) * outputTrim * alive, 0.7));
-    });
-};
-
-// Every drift step owns immutable frequencies and a full release on A's FX bus.
-~winterDriftChord = {
-    SynthDef(\performanceDriftChord, { |gate=1, attack=0.02, release=6, cutoffHz=1800, resonanceQ=1.1|
-        var frequencies = NamedControl.kr(\frequencies, 65.41!6);
-        var weights = NamedControl.kr(\weights, 0!6);
-        var groups = Lag.kr(NamedControl.kr(\musicGroups, [1,1,1,1]), 0.35);
-        var shade = (groups[1] / groups[0].max(0.18)).clip(1,5.6);
-        var contour = EnvGen.kr(Env([0,1,0.3], [1.2,2.5], \sine));
-        var envelope = EnvGen.kr(Env.adsr(attack, 2, 0.9, release, curve: \sine), gate, doneAction: Done.freeSelf);
-        var tone = Mix(frequencies.collect { |f,i| ~winterTone.value(f, ~winterPartials) * weights[i] / 2 });
-        tone = ~winterFilter.value(tone, contour, cutoffHz, resonanceQ, shade.sqrt);
-        Out.ar(~winterDriftBus, Pan2.ar(tone * envelope * 0.018));
     });
 };

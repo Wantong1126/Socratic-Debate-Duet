@@ -105,10 +105,12 @@ class BlinkTests(unittest.TestCase):
         score = self.blink('A', 'first', .75)
         event = self.engine.blinks[-1]
         self.assertEqual([row['at'] for row in event['steps']], [.75,.875,1.,1.125,1.25])
-        self.assertEqual([row['released_at'] for row in event['steps'][:-1]], [.875,1.,1.125,1.25])
-        for voice in event['steps']:
-            self.assertIn([voice['at'], ['n_setn', voice['node'], 'frequencies', 6,
-                        *map(hz, voice['midi']), 65.41, 65.41]], score)
+        for index, step in enumerate(event['steps']):
+            pitch, weights, strike = [msg for at, msg in score if at == step['at']]
+            self.assertEqual(pitch[:2], ['n_setn', 1000])
+            self.assertEqual(pitch[4:], [*map(hz, step['midi']), 65.41, 65.41])
+            self.assertEqual(weights[:2], ['n_setn', 1000])
+            self.assertEqual(strike[4:10], ['driftStep', 1, 'driftAttack', .02, 'driftFocus', int(index < 4)])
         self.assertEqual(self.engine.set_group('A', 2, .8), [])
         b_note = self.engine.advance(.84)
         self.assertEqual(b_note[0][1][4], hz(72))
@@ -116,10 +118,12 @@ class BlinkTests(unittest.TestCase):
         self.assertEqual(self.engine.set_brightness('A', 'bright', 1.1), [])
         self.assertEqual(self.engine.set_group('A', 3, 1.25), [])
         self.assertEqual(self.engine.states['A'].group, 0)
-        resumed = self.engine.advance(1.25)
-        self.assertEqual(event['applied_target'], dict(group=3, brightness='bright', at=1.25))
+        self.assertEqual(self.engine.advance(1.25), [])
+        self.assertEqual(self.engine.states['A'].event_state, 'idle')
+        resumed = self.engine.advance(1.29)
+        self.assertEqual(event['applied_target'], dict(group=3, brightness='bright', at=1.29))
         self.assertEqual(event['steps'][-1]['midi'], self.config['groups_A'][0])
-        self.assertIn([1.29, ['n_set', event['steps'][-1]['node'], 'gate', 0]], resumed)
+        self.assertTrue(all(at == 1.29 and 'driftStep' not in msg for at, msg in resumed))
         self.assertEqual(self.engine.states['A'].group, 3)
 
     def test_rejects_previous_phase_duplicate_stale_and_refractory(self):
@@ -173,19 +177,18 @@ class BlinkTests(unittest.TestCase):
         self.assertTrue(self.blink('B', 'middle', .95))
         self.assertEqual(self.engine.blinks[-1]['midi'], [76,69,76])
 
-    def test_dense_a_events_never_reuse_releasing_voice_nodes(self):
+    def test_dense_a_events_reuse_the_same_voice_and_keep_latest_group(self):
         self.engine.emit_voicing('A', .03)
         self.engine.set_performance(True, .04)
-        score = []
-        for index in range(15):
+        score = self.blink('A', 0, 1.)
+        self.assertEqual(self.engine.set_group('A', 1, 1.1), [])
+        for index in range(1, 15):
             score += self.blink('A', index, 1+index*.5)
-        score += self.engine.release_drift_voice(8.1, stopping=True)
-        voices = [row for event in self.engine.blinks for row in event['steps']]
-        self.assertEqual(len({v['node'] for v in voices}), 75)
-        self.assertGreater(sum(v['at'] <= 7.5 < v['released_at']+6 for v in voices), 60)
-        for voice in voices:
-            writes = [at for at, msg in score if msg[:3] == ['n_setn', voice['node'], 'frequencies']]
-            self.assertEqual(writes, [voice['at']])
+        self.assertTrue(all(msg[1] == 1000 for _, msg in score))
+        self.assertEqual(sum('driftStep' in msg for _, msg in score), 75)
+        self.assertEqual(self.engine.states['A'].group, 0)
+        self.engine.advance(self.engine.blinks[-1]['handoff_at'])
+        self.assertEqual(self.engine.states['A'].group, 1)
 
     def test_acceptance_scores_use_two_groups_and_include_b_notes_during_a_drift(self):
         scores, trace = blink_acceptance(load_performance_config())

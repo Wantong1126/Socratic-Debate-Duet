@@ -187,7 +187,7 @@ class PerformanceScheduler:
             raise ValueError('music clock must be finite and monotonic')
         self.last_time = at
         messages = []
-        if self.engine.drift and at > self.engine.drift['returns_at']:
+        if self.engine.drift and at > self.engine.drift['handoff_at']:
             messages += self.engine.advance_blinks(at)
         for role, clock in self.clocks.items():
             if role not in self.inputs:
@@ -234,8 +234,6 @@ class PerformanceEngine:
         self.seen_blinks = set()
         self.blinks = []
         self.drift = None
-        self.drift_voice = None
-        self.next_drift_node = 2000
         self.last_a_chord = None
         self.last_b_note = None
         self.b_tremble_until = -math.inf
@@ -271,8 +269,8 @@ class PerformanceEngine:
             message.extend(['voicingBank', self.states[role].bank, 'associationBrightness', 1])
         return [at, message]
 
-    def emit_voicing(self, role, at, *, resume_chord=False):
-        state, node = self.states[role], self.node(role)
+    def emit_voicing(self, role, at):
+        state = self.states[role]
         notes = self.voicing(role)
         if not notes:
             return []
@@ -280,13 +278,21 @@ class PerformanceEngine:
             self.last_b_note = (at, notes[0], state.group)
         else:
             self.last_a_chord = (state.group, tuple(notes))
+        return self.write_voicing(role, notes, at)
+
+    def write_voicing(self, role, notes, at, *, drift_focus=None):
+        state, node = self.states[role], self.node(role)
         state.bank = 1-state.bank
         suffix = 'A' if state.bank == 0 else 'B'
+        step = []
+        if drift_focus is not None:
+            step = ['driftStep', 1, 'driftAttack', self.config['blink']['a_attack_seconds'],
+                    'driftFocus', int(drift_focus)]
         return [[at, ['n_setn', node, 'voiceFrequencies'+suffix, 6,
                       *[hz(n) for n in notes], *([65.41]*(6-len(notes)))]],
                 [at, ['n_setn', node, 'voiceWeights'+suffix, 6,
                       *([1.0]*len(notes)), *([0.0]*(6-len(notes)))]],
-                [at, ['n_set', node, 'voicingBank', state.bank, *(['chordHold', 1] if resume_chord else []),
+                [at, ['n_set', node, 'voicingBank', state.bank, *step,
                       'noteTrigger', int(role == 'B')]]]
 
     def set_group(self, role, group, at):
@@ -296,7 +302,7 @@ class PerformanceEngine:
         state = self.states[role]
         messages = []
         if role == 'A' and self.drift:
-            if at <= self.drift['returns_at']:
+            if at <= self.drift['handoff_at']:
                 state.pending_target['group'] = group
                 return []
             messages += self.advance_blinks(at)
@@ -305,8 +311,7 @@ class PerformanceEngine:
         state.group = group
         state.note_position = 0
         if role == 'A':
-            release = self.release_drift_voice(at)
-            messages += release + self.emit_voicing(role, at, resume_chord=bool(release))
+            messages += self.emit_voicing(role, at)
         return messages
 
     def select_group(self, role, *, energy, valid, at):
@@ -333,15 +338,13 @@ class PerformanceEngine:
             raise ValueError('unknown brightness endpoint')
         messages = []
         if role == 'A' and self.drift:
-            if at <= self.drift['returns_at']:
+            if at <= self.drift['handoff_at']:
                 self.states[role].pending_target['brightness'] = endpoint
                 return []
             messages += self.advance_blinks(at)
         self.states[role].brightness = endpoint
         weights = self.config['brightness_'+endpoint]
         messages += self.spectrum_target(role, weights, at)
-        if role == 'A' and self.drift_voice:
-            messages.append([at, ['n_setn', self.drift_voice['node'], 'musicGroups', 4, *weights]])
         return messages
 
     def spectrum_target(self, role, weights, at):
@@ -371,7 +374,8 @@ class PerformanceEngine:
             record['reason'] = 'outside_performance'
         elif not onset <= confirmed <= at <= confirmed+.5:
             record['reason'] = 'stale_or_invalid_time'
-        elif (role == 'A' and self.drift) or (role == 'B' and at < self.b_tremble_until):
+        elif ((role == 'A' and self.drift and at < self.drift['returns_at'])
+              or (role == 'B' and at < self.b_tremble_until)):
             record['reason'] = 'refractory'
         elif role == 'A':
             messages += self.start_drift(record, at)
@@ -389,40 +393,18 @@ class PerformanceEngine:
         if any(not low <= hz(note) <= min(high, 1400) for step in route for note in step):
             event['reason'] = 'inversion_outside_range'
             return []
-        state = self.states['A']
-        event.update(accepted=True, reason='', group=group, returns_at=at+DRIFT_SECONDS, steps=[])
+        returns_at = at+DRIFT_SECONDS
+        # Let the restored voicing sound before applying a different queued chord.
+        handoff_at = returns_at+2*self.config['blink']['a_attack_seconds']
+        event.update(accepted=True, reason='', group=group, returns_at=returns_at, handoff_at=handoff_at, steps=[])
         self.drift = event
-        state.event_state = 'drift'
-        messages = [[at, ['n_set', self.node('A'), 'chordHold', 0]]]
-        attack = self.config['blink']['a_attack_seconds']
-        role_config = self.config['roles']['A']
+        self.states['A'].event_state = 'drift'
+        messages = []
         for index, notes in enumerate(route):
             step_at = at+index*DRIFT_STEP_SECONDS
-            messages += self.release_drift_voice(step_at)
-            node = self.next_drift_node
-            self.next_drift_node += 1
-            voice = dict(at=step_at, midi=notes, node=node, released_at=None)
-            event['steps'].append(voice)
-            self.drift_voice = voice
-            messages.extend([
-                [step_at, ['s_new', 'performanceDriftChord', node, 0, 0,
-                           'attack', attack, 'release', role_config['release_seconds'],
-                           'cutoffHz', role_config['cutoff_hz'], 'resonanceQ', self.config['resonance_q']]],
-                [step_at, ['n_setn', node, 'frequencies', 6, *map(hz, notes), *([65.41]*(6-len(notes)))]],
-                [step_at, ['n_setn', node, 'weights', 6, *([1.]*len(notes)), *([0.]*(6-len(notes)))]],
-                [step_at, ['n_setn', node, 'musicGroups', 4, *self.config['brightness_'+state.brightness]]],
-            ])
+            event['steps'].append(dict(at=step_at, midi=notes))
+            messages += self.write_voicing('A', notes, step_at, drift_focus=index < len(route)-1)
         return messages
-
-    def release_drift_voice(self, at, *, stopping=False):
-        voice, self.drift_voice = self.drift_voice, None
-        if voice is None:
-            return []
-        # Preserve the final S0 attack when a pending chord starts at the return boundary.
-        minimum = voice['at']+2*self.config['blink']['a_attack_seconds']
-        release_at = at if stopping else max(at, minimum)
-        voice['released_at'] = release_at
-        return [[release_at, ['n_set', voice['node'], 'gate', 0]]]
 
     def start_tremble(self, event, at):
         if self.last_b_note is None:
@@ -451,12 +433,14 @@ class PerformanceEngine:
     def advance_blinks(self, at):
         if self.drift is None or at < self.drift['returns_at']:
             return []
-        event, self.drift = self.drift, None
         state = self.states['A']
-        deadline = event['returns_at']
+        state.event_state = 'idle'
+        if at < self.drift['handoff_at']:
+            return []
+        event, self.drift = self.drift, None
+        deadline = event['handoff_at']
         targets = dict(state.pending_target)
         state.pending_target.clear()
-        state.event_state = 'idle'
         event['applied_target'] = dict(targets, at=deadline)
         messages = []
         if 'group' in targets:
@@ -595,7 +579,6 @@ def blink_acceptance(config):
                     raise ValueError(f"{name} manual blink at {at:g}s: {engine.blinks[-1]['reason']}")
 
         score += engine.advance_blinks(music_end)
-        score += engine.release_drift_voice(music_end, stopping=True)
         score.extend([music_end, ['n_set', engine.node(role), 'gate', 0]] for role in roles)
         score.append([music_end+24, ['c_set', 0, 0]])
         scores[name] = sorted(score, key=lambda row: row[0])
@@ -606,16 +589,13 @@ def blink_acceptance(config):
 
 def sc_setup(*, blink=False):
     """One SynthDef factory/preset for real time and offline rendering."""
-    setup = r'''
+    return r'''
 thisProcess.interpreter.executeFile(root +/+ "sound/performance_winter.scd");
 [\A, \B].do { |role|
     definition = ~winterField.value(("performanceField" ++ role).asSymbol, role, BLINK_ENABLED);
     definition.writeDefFile(defDirectory);
 };
 '''.replace('BLINK_ENABLED', str(blink).lower())
-    if blink:
-        setup += '~winterDriftChord.value.writeDefFile(defDirectory);\n'
-    return setup
 
 
 def speed_score(config, rows, parts='duet', duration=24, fixed_jaw=None):
@@ -837,7 +817,7 @@ def run_performance(args):
         wav = output/(name+'.wav')
         header = '(\nvar root, definition, score, options, defDirectory;\n'
         header += 'root = '+sc_atom(str(ROOT))+';\ndefDirectory = '+sc_atom(str(output))+';\n'+sc_setup(blink=args.blink_acceptance)
-        # A drift voice and its complete frequencies must start in one OSC bundle.
+        # Apply each drift step's frequencies and trigger in one OSC bundle.
         bundles = [[at, *(message for _, message in rows)]
                    for at, rows in groupby(score, key=lambda row: row[0])] if args.blink_acceptance else score
         header += '\nscore = '+sc_atom(bundles)+';\n'
