@@ -2,16 +2,20 @@
 
 ## 正式双人演奏
 
-在整合分支的工作目录运行。确认 Python 依赖已安装、SuperCollider 可用，并在 OpenBCI GUI 为两块板发布不同名称的八通道 EEG LSL，选择原始时序，单位为 µV。CH1–CH6 是 EEG，其中 CH5/CH6 是 P3/P4，CH7 为垂直 EOG，CH8 为咬肌 EMG。安装路径若无法自动找到，可在 PowerShell 设置 `$env:SDD_SCLANG` 为实际的 `sclang.exe`。只需先启动 A 的发布端。B 可以在自己的校准前连接。
+首演机上，受邀者 A 使用 v5.0.8 发布 `participant_B`，表演者 B 使用 v6 发布 `participant_A`。在两个 GUI 中分别启动 Data Stream 和 Networking 的原始时序 LSL。每路为八通道 µV，CH5/CH6 是 P3/P4，CH7 是垂直 EOG，CH8 是咬肌 EMG。若重新命名 GUI 的流，同步修改下面对应角色的参数。
 
 ```powershell
+Set-Location -LiteralPath 'D:\sdd-first-live'
+$py = '.\.venv\Scripts\python.exe'
+$env:PYTHONUTF8 = '1'
+$env:SDD_SCLANG = 'C:\Program Files\SuperCollider-3.14.1\sclang.exe'
 $take = Join-Path $PWD "recordings/duet_$(Get-Date -Format yyyyMMdd_HHmmss)"
-python -m src.sdd.mapping_audition --performance --duet --mode live --stream-name-a "participant_A" --stream-name-b "participant_B" --confirm-live-hardware --acquisition-output $take
+& $py -m src.sdd.mapping_audition --performance --duet --mode live --stream-name-a participant_B --stream-name-b participant_A --confirm-live-hardware --acquisition-output $take
 ```
 
-1. **三轮睁眼 → 闭眼。** 等 A 的滤波和分析窗就绪，默认从该路开始收样后约 32 秒。引导者按空格标记第一轮睁眼，之后每段保持至少约 7–8 秒再按空格。若有效 P3/P4 窗口不足，程序留在本段。结果不可分时按提示重做三轮。
-2. **Alpha 预演。** 当前参与者尝试睁闭眼，听固定音高上的两种 brightness。终端显示 alpha 有效或未知。空格结束预演并开始身体校准。
-3. **咬肌与 EOG。** 初段放松下颌、自然看前方，避免刻意眨眼。随后按文字完成三轮轻咬、放松。程序显示两项各自结果。准备就绪时按空格继续，需补做时按 R。A 完成后轮到 B 重复相同步骤。
+1. **三轮睁眼 → 闭眼。** 等 A 的滤波和分析窗就绪，通常从该路开始收样后约 32 秒。引导者按空格标记第一轮睁眼，每段建议保持 15 秒再按空格。程序用 2 秒 EEG 窗检查每段数据和六通道的睁眼基线。首演的 alpha 分离判定与预演共用 P3/P4 的 1 秒功率窗，闭眼中位数须超过睁眼中位数的 1.10 倍。
+2. **Alpha 预演。** 首演默认使用 `config/first_live.json`，输出增益较高。先用较低的系统音量试听，再逐渐调到合适的响度。终端在两态切换时打印 `bright` 或 `normal`。听固定和弦上方泛音的出现与退去。空格结束预演并开始身体校准。
+3. **咬肌与 EOG。** 初段放松下颌、自然看前方，避免刻意眨眼。随后按文字完成三轮轻咬、放松。到 ready 按 V，在 4 秒内自然眨一次，比较 CH7 峰值和本人的触发线。可重复。若连续几次低于触发线，检查 CH7 上下两片的接触和差分设置，再按 R 重采。按空格继续。A 完成后轮到 B 重复相同步骤。
 4. **演奏。** B 完成后按空格开始。两个正式声部用普通 brightness。咬肌只改变 A 选弦或 B 逐音速度，确认的眨眼才触发音高动作。终端报告 EEG 候选数量和 hold/muted 等状态。原 LSL outlet 暂停后继续发送可自动恢复；发布端被关闭重建时，按 Q 后重新开一场。
 5. **停止。** 在运行程序的窗口按 Q，或用 Ctrl+C。等终端打印 `DUET STOP`。录音目录包含 `metadata.json`、`records.jsonl` 和 `live.log`。
 
@@ -20,10 +24,10 @@ python -m src.sdd.mapping_audition --performance --duet --mode live --stream-nam
 沿用启动时的 `$take`，或设为已有正式录音目录。实时重放使用原时间轴，包含校准时段。按 Q 可提前结束实时播放。
 
 ```powershell
-python -m src.sdd.mapping_audition --performance --duet --mode replay --session $take
-python -m src.sdd.mapping_audition --performance --duet --mode replay --session $take --no-audio
+& $py -m src.sdd.mapping_audition --performance --duet --mode replay --session $take
+& $py -m src.sdd.mapping_audition --performance --duet --mode replay --session $take --no-audio
 $render = Join-Path $PWD "recordings/duet_render_$(Get-Date -Format yyyyMMdd_HHmmss)"
-python -m src.sdd.mapping_audition --performance --duet --mode replay --session $take --render-performance --performance-output $render
+& $py -m src.sdd.mapping_audition --performance --duet --mode replay --session $take --render-performance --performance-output $render
 ```
 
 `--no-audio` 快速核对软件输出，无需 LSL 或 SuperCollider。完整重放会生成 `verification.json`，WAV 导出另有 `duet.wav` 与 `manifest.json`。若该场只做到部分阶段，保存和重放仍以实际退出点为止。

@@ -21,16 +21,17 @@ from .performance import ROOT, PerformanceEngine, PerformanceScheduler, load_per
 from .session_recorder import SessionRecorder
 
 ROLES_AB = ('A', 'B')
-FORMAT = 'sdd-duet-1'
+FORMAT = 'sdd-duet-2'
 TICK_SECONDS = .01
 RECOVERY_WARMUP_SECONDS = .5
 TAIL_SECONDS = 24
 
 
 class DuetPerformance:
-    def __init__(self, processing, music, seed, recorder, *, sound, prompt=print):
+    def __init__(self, processing, music, seed, recorder, *, sound, prompt=print, legacy_note_log=False):
         self.config, self.music = processing, music
         self.recorder, self.sound, self.prompt = recorder, sound, prompt
+        self.legacy_note_log = legacy_note_log
         self.messages = []
         self.at = 0.
         self.role, self.stage, self.stage_at = 'A', None, 0.
@@ -43,6 +44,8 @@ class DuetPerformance:
         self.preview = PerformanceEngine(music)
         self.preview_node = 1002
         self.preview_audible = False
+        self.eog_check_since = None
+        self.eog_peak = None
         self.jaw_plan = [(phase, duration) for phase, duration in phase_plan('jaw', processing)
                          if phase.startswith('calibration_')]
         blink = processing['association']['blink']
@@ -67,12 +70,13 @@ class DuetPerformance:
 
     def _stage(self, stage):
         self.stage, self.stage_at = stage, self.at
+        self.eog_check_since = None
         self._record('stage', dict(stage=stage, participant_id=self.role))
         text = {
             'eyes': '等待两个后部通道有效，再按 Space 标记第一轮睁眼。每段收齐后再按 Space。',
             'alpha': '尝试睁眼、闭眼，听音色变化。结束后按 Space 开始咬肌校准。',
-            'jaw': '咬肌和 EOG 校准开始。请按接下来的文字提示操作。',
-            'ready': '按 Space 继续。若咬肌或 EOG 校准不足，按 R 重新采集这两项。',
+            'jaw': '先放松下颌、安静看定一点，采 CH7 的静息基线。看到轻咬提示后再咬。',
+            'ready': '按 V 检查一次自然眨眼的 CH7 峰值，按 R 重采咬肌和 EOG，按 Space 继续。',
             'performance': '正式演奏。Q 停止并结束录制。',
         }[stage]
         self._say(f'{self.role or "A+B"} {stage}: {text}')
@@ -103,8 +107,11 @@ class DuetPerformance:
         summary = self.eye._summary()
         self._record('calibration_summary', summary)
         try:
-            if summary['status'] != 'accepted':
-                raise ValueError(summary['reason'])
+            # The first-live profile fits and gates alpha with the preview estimator.
+            # The independent EEG summary is retained for diagnostics and replay.
+            reason = self.eye.protocol_reason() if self.alpha_settings.relaxed_calibration else summary['reason']
+            if reason:
+                raise ValueError(reason)
             spans = {condition: [(segment['start_monotonic'], segment['end_monotonic'])
                                  for segment in self.eye.segments if segment['condition'] == condition]
                      for condition in ('eyes_open', 'eyes_closed')}
@@ -118,6 +125,11 @@ class DuetPerformance:
             return
         self._record('alpha_calibration', dict(participant_id=self.role,
                      thresholds_uv2=asdict(thresholds), evidence=evidence))
+        if self.alpha_settings.relaxed_calibration:
+            opened = evidence['eyes_open']['percentile_uv2']
+            closed = evidence['eyes_closed']['percentile_uv2']
+            self._say(f'{self.role} alpha 校准通过。{self.alpha_settings.power_window_seconds:g} 秒功率窗，'
+                      f'睁眼中位数 {opened:.1f}、闭眼中位数 {closed:.1f} µV²。')
         self.baselines[self.role] = summary['energy_baselines']
         self.detector = AlphaDetector(thresholds, self.alpha_settings.confirmation_seconds)
         self._new_preview()
@@ -149,6 +161,12 @@ class DuetPerformance:
         current = self.signals.get(self.role)
         if key == 'r' and self.stage == 'ready':
             self._begin_jaw()
+        elif key == 'v' and self.stage == 'ready':
+            if current.body['blink'].bounds is None:
+                self._say(f'{self.role} 尚无有效 CH7 基线，按 R 重采。')
+            else:
+                self.eog_check_since, self.eog_peak = at, None
+                self._say(f'{self.role} 请在接下来 4 秒内自然眨一次眼。')
         elif key == ' ' and self.stage == 'eyes':
             if self.eye.started is None:
                 if not current or current.status(at, {})['alpha']:
@@ -193,8 +211,9 @@ class DuetPerformance:
         if samples.shape != (len(stamps), 8) or not len(stamps):
             raise ValueError('duet raw chunk has invalid sample shape')
         if role not in self.signals:
-            self.signals[role] = DuetSignals(role, self.config, rate, self.alpha_settings,
-                                             RECOVERY_WARMUP_SECONDS)
+            self.signals[role] = DuetSignals(
+                role, self.config, rate, self.alpha_settings, RECOVERY_WARMUP_SECONDS,
+                eog_calibration=self.music.get('eog_calibration', {}).get(role))
         signals = self.signals[role]
         if signals.rate != rate:
             raise ValueError(f'participant {role} sampling rate changed')
@@ -226,6 +245,7 @@ class DuetPerformance:
             evidence_at = self.detector.update(obs)
             if evidence_at is not None:
                 endpoint = 'bright' if self.detector.state == 'enhanced' else 'normal'
+                self._say(f'{self.role} alpha → {endpoint}  ({obs.power_uv2:.1f} µV²)')
                 self._record('alpha_transition', dict(participant_id=self.role, endpoint=endpoint,
                     state=self.detector.state, evidence_at=evidence_at, sampled_at=obs.sampled_at))
                 self._preview_messages(self.preview.set_brightness('A', endpoint, self.at))
@@ -233,6 +253,7 @@ class DuetPerformance:
 
     def _advance_music(self, quality):
         scheduler = self.music_scheduler
+        previous_note = self.engine.last_b_note
         for role, status in quality.items():
             scheduler.update(role, status['energy'], [not reason for reason in status['eeg'].values()],
                              status['amount'], eog_valid=not status['blink'])
@@ -256,9 +277,13 @@ class DuetPerformance:
         scheduler.decisions.clear()
         for event in self.engine.blinks:
             self._record('blink', event)
+            if event['accepted']:
+                gesture = 'A drift' if event['participant_id'] == 'A' else 'B tremble'
+                self._say(f'{gesture}  CH7 {event["peak_uv"]:.0f} µV')
         self.engine.blinks.clear()
-        if self.engine.last_b_note and self.engine.last_b_note[0] == self.at:
-            _, pitch, group = self.engine.last_b_note
+        note = self.engine.last_b_note
+        if note and note[0] == self.at and (note is not previous_note or self.legacy_note_log):
+            _, pitch, group = note
             self._record('b_note', dict(midi=pitch, group=group, speed=self.engine.states['B'].speed))
 
     def _quality(self, role):
@@ -275,6 +300,23 @@ class DuetPerformance:
         quality = {role: self._quality(role) for role in ROLES_AB}
         if self.stage == 'alpha':
             self._advance_preview(quality[self.role])
+        elif self.stage == 'ready' and self.eog_check_since is not None:
+            blink = self.signals[self.role].body['blink']
+            # Use only a valid rolling window wholly inside this prompted check.
+            if (not quality[self.role]['blink'] and blink.last_time is not None
+                    and blink.last_time - blink.size/blink.rate >= self.eog_check_since):
+                peak = max(map(abs, blink.filtered))
+                self.eog_peak = max(self.eog_peak or 0., peak)
+            if at-self.eog_check_since >= 4:
+                self.eog_check_since = None
+                enter = blink.bounds[1]
+                self._record('eog_check', dict(participant_id=self.role, peak_uv=self.eog_peak,
+                                               enter_uv=enter))
+                if self.eog_peak is None:
+                    self._say(f'{self.role} CH7 没有有效采样窗。')
+                else:
+                    reached = '达到' if self.eog_peak >= enter else '低于'
+                    self._say(f'{self.role} CH7 峰值 {self.eog_peak:.0f} µV，{reached}触发线 {enter:.0f} µV。')
         elif self.stage == 'jaw':
             phase = self._body_phase(at-self.stage_at)
             if phase != self.jaw_prompt:
@@ -331,8 +373,8 @@ def _actions(path):
     rows = json.loads(path.read_text(encoding='utf-8-sig'))
     last = 0.
     for row in rows:
-        if (not math.isfinite(row['at']) or row['at'] < last or row['key'] not in (' ', 'r', 'q')):
-            raise ValueError('actions must be time-ordered Space, R or Q keys')
+        if (not math.isfinite(row['at']) or row['at'] < last or row['key'] not in (' ', 'r', 'v', 'q')):
+            raise ValueError('actions must be time-ordered Space, R, V or Q keys')
         last = row['at']
     return deque(rows)
 
@@ -430,7 +472,7 @@ def live_duet(args, output):
                 if key == 'q' or (args.duration is not None and at >= args.duration):
                     reason = 'operator' if key == 'q' else 'duration'
                     break
-                if key in (' ', 'r'):
+                if key in (' ', 'r', 'v'):
                     recorder.write('operator_action', at, dict(key=key))
                     duet.action(at, key)
                 recorder.write('tick', at, {})
@@ -455,7 +497,7 @@ def live_duet(args, output):
 class ReplayComparison:
     kinds = {'stage', 'calibration_marker', 'calibration_segment', 'calibration_summary',
              'alpha_calibration', 'alpha_quality', 'alpha_transition', 'jaw_marker', 'body_calibration',
-             'input_quality', 'group_selection', 'blink', 'b_note', 'music'}
+             'input_quality', 'group_selection', 'blink', 'b_note', 'music', 'eog_check'}
 
     def __init__(self):
         self.output = deque()
@@ -483,7 +525,8 @@ def replay_duet(args, output):
 
     directory = args.session.resolve()
     metadata = json.loads((directory/'metadata.json').read_text(encoding='utf-8'))
-    if metadata.get('duet_format') != FORMAT:
+    version = metadata.get('duet_format')
+    if version not in ('sdd-duet-1', FORMAT):
         raise ValueError('formal replay requires a --performance --duet live recording')
     output.mkdir(parents=True, exist_ok=False)
     comparison = ReplayComparison()
@@ -498,7 +541,8 @@ def replay_duet(args, output):
                 audio.send(at, messages)
 
         duet = DuetPerformance(metadata['config'], metadata['music_config'], metadata['seed'],
-                               comparison, sound=sound, prompt=lambda *_, **__: None)
+                               comparison, sound=sound, prompt=lambda *_, **__: None,
+                               legacy_note_log=version == 'sdd-duet-1')
         origin = time.monotonic()
         actions = {'raw': duet.raw, 'tick': lambda at, _: duet.tick(at),
                    'operator_action': lambda at, data: duet.action(at, data['key']),

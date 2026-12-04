@@ -1,0 +1,65 @@
+{
+  "tonic": "A minor pentatonic: A C D E G",
+  "groups_A": [
+    [45, 48, 52, 55],
+    [48, 52, 55, 57],
+    [50, 55, 57, 60],
+    [45, 52, 55, 62],
+    [43, 48, 50, 57],
+    [45, 50, 52, 55]
+  ],
+  "groups_B": [
+    [69, 72, 76, 79],
+    [72, 76, 79, 81],
+    [74, 76, 81, 84],
+    [76, 79, 81, 86],
+    [67, 74, 79, 81],
+    [69, 76, 79, 84]
+  ],
+  "brightness_normal": [1, 1, 1, 1],
+  "brightness_bright": [0.18, 1, 1, 1],
+  "preview_harmonic_tilt": 1.0,
+  "alpha_association": {
+    "power_window_seconds": 1.0,
+    "update_rate_hz": 20,
+    "settle_seconds": 0.5,
+    "confirmation_seconds": 0.15,
+    "calibration_guard_seconds": 2,
+    "minimum_valid_seconds": 3,
+    "minimum_separation_ratio": 1.10,
+    "relaxed_calibration": true
+  },
+  "selection_beta": 2.0,
+  "speed": {"A": [0.125, 0.5], "B": [1.25, 5.0], "smoothing_seconds": 0.25},
+  "note_interval_seconds": 1.4,
+  "chord_crossfade_seconds": 2.5,
+  "note_crossfade_seconds": 0.04,
+  "note_attack_seconds": 0.055,
+  "note_release_seconds": 0.16,
+  "blink": {
+    "a_attack_seconds": 0.02,
+    "b_duration_seconds": 0.12,
+    "b_crossfade_seconds": 0.02,
+    "b_minimum_note_age_seconds": 0.075
+  },
+  "eog_calibration": {
+    "A": {"enter_mad": 3.0, "exit_mad": 1.5}
+  },
+  "frequency_range_hz": [40, 1400],
+  "master_energy": 0.55,
+  "output_trim": 6.7,
+  "role_peak_limit": 0.42,
+  "reverb_mix": 0.18,
+  "reverb_seconds": 3.0,
+  "roles": {
+    "A": {
+      "reverb_mix": 0.23, "reverb_seconds": 4.2, "cutoff_hz": 1800,
+      "attack_seconds": 2.0, "release_seconds": 3.4
+    },
+    "B": {
+      "output_trim": 16.0, "release_on_next_note": true,
+      "reverb_mix": 0.15, "reverb_seconds": 2.2, "cutoff_hz": 2800
+    }
+  },
+  "resonance_q": 1.1
+}

@@ -67,6 +67,13 @@ def load_performance_config(path=ROOT/'config/performance.json'):
     for name in ('brightness_normal', 'brightness_bright'):
         if len(c[name]) != 4 or any(not math.isfinite(v) or not 0 <= v <= 1 for v in c[name]):
             raise ValueError('four finite spectral weights required')
+    if not 0 <= c.get('preview_harmonic_tilt', 0) <= 2:
+        raise ValueError('preview harmonic tilt must be within 0..2')
+    for role, bounds in c.get('eog_calibration', {}).items():
+        if role not in ('A', 'B') or set(bounds) != {'enter_mad', 'exit_mad'}:
+            raise ValueError('EOG settings require a duet role and enter_mad/exit_mad')
+        if not 0 <= bounds['exit_mad'] < bounds['enter_mad'] < math.inf:
+            raise ValueError('EOG entry multiplier must be finite and exceed the exit multiplier')
     for name in ('note_interval_seconds', 'chord_crossfade_seconds', 'note_crossfade_seconds',
                  'note_attack_seconds', 'note_release_seconds'):
         if not math.isfinite(c[name]) or c[name] <= 0:
@@ -81,6 +88,13 @@ def load_performance_config(path=ROOT/'config/performance.json'):
             raise ValueError('speed rates exceed the voice lifetime budget')
         if not 500 <= c['roles'][role]['cutoff_hz'] <= 7500:
             raise ValueError('cutoff must stay within 500..7500 Hz')
+        trim = c['roles'][role].get('output_trim', c['output_trim'])
+        if not math.isfinite(trim) or trim < 0:
+            raise ValueError('role output trim must be finite and nonnegative')
+    if 'role_peak_limit' in c and not 0 < c['role_peak_limit'] <= .5:
+        raise ValueError('role peak limit must leave room for both parts')
+    if type(c['roles']['B'].get('release_on_next_note', False)) is not bool:
+        raise ValueError('release_on_next_note must be a boolean')
     if not 0 < c['roles']['A']['attack_seconds'] <= 4 or not 0 < c['roles']['A']['release_seconds'] <= 6:
         raise ValueError('A envelope exceeds the six-chord pool budget')
     if not math.isfinite(c['speed']['smoothing_seconds']) or c['speed']['smoothing_seconds'] <= 0:
@@ -89,6 +103,10 @@ def load_performance_config(path=ROOT/'config/performance.json'):
     if not (0 < blink['a_attack_seconds'] <= DRIFT_STEP_SECONDS/2
             and 0 < blink['b_crossfade_seconds'] < blink['b_duration_seconds']/2 <= .1):
         raise ValueError('blink envelopes must fit their gesture times')
+    minimum_note_age = blink.get('b_minimum_note_age_seconds', 0)
+    fastest_interval = 1/c['speed']['B'][1]
+    if not 0 <= minimum_note_age <= fastest_interval-blink['b_duration_seconds']+1e-9:
+        raise ValueError('B note onset and tremble must fit its fastest note interval')
     return c
 
 
@@ -337,10 +355,17 @@ class PerformanceEngine:
             'chordAttack', config['roles']['A']['attack_seconds'],
             'chordRelease', config['roles']['A']['release_seconds'],
             'voicingCrossfade', config['chord_crossfade_seconds'] if role == 'A' else config['note_crossfade_seconds'],
-            'outputTrim', config['output_trim'], 'reverbMix', config['roles'][role]['reverb_mix'],
+            'outputTrim', config['roles'][role].get('output_trim', config['output_trim']),
+            'reverbMix', config['roles'][role]['reverb_mix'],
             'reverbTime', config['roles'][role]['reverb_seconds']]
+        if 'role_peak_limit' in config:
+            message.extend(['rolePeakLimit', config['role_peak_limit']])
+        if role == 'B' and config['roles']['B'].get('release_on_next_note'):
+            message.extend(['releaseOnNextNote', 1])
         if alpha_association:
             message.extend(['voicingBank', self.states[role].bank, 'associationBrightness', 1])
+            if 'preview_harmonic_tilt' in config:
+                message.extend(['previewHarmonicTilt', config['preview_harmonic_tilt']])
         if silent_start:
             self.silent_starts.add(role)
             message.extend(['chordEnabled', 0, 'voicingBank', self.states[role].bank,
@@ -509,10 +534,15 @@ class PerformanceEngine:
             return []
         duration = self.config['blink']['b_duration_seconds']
         fade = self.config['blink']['b_crossfade_seconds']
-        self.b_tremble_until = at+duration
+        # A blink coinciding with a new note needs an audible home pitch before the dip.
+        age = self.config['blink'].get('b_minimum_note_age_seconds', 0.)
+        starts_at = max(at, note_at+age)
+        self.b_tremble_until = starts_at+duration
         event.update(accepted=True, reason='', group=group, midi=[pitch, lower, pitch],
                      returns_at=self.b_tremble_until, crossfade_seconds=fade)
-        return [[at, ['n_set', self.node('B'), 'trembleFrequency', hz(lower),
+        if age:
+            event['starts_at'] = starts_at
+        return [[starts_at, ['n_set', self.node('B'), 'trembleFrequency', hz(lower),
                       'trembleDuration', duration, 'trembleFade', fade, 'trembleTrigger', 1]]]
 
     def advance_blinks(self, at):

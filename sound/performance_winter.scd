@@ -20,11 +20,11 @@
     SynthDef(name, { |out=0, gate=1, transportAlive=1, outputTrim=0.42,
         reverbMix=0.4, reverbTime=9, noteAttack=0.8, noteRelease=5,
         cutoffHz=1800, resonanceQ=1.1, chordAttack=2.5, chordRelease=6,
-        associationBrightness=0, chordEnabled=1, sensorMuted=0|
+        associationBrightness=0, chordEnabled=1, sensorMuted=0, rolePeakLimit=0.7|
         var bank, frequencies, trigger, counter, voices, dry, feedback, echo, effectSend, wet, signal;
         var groups, shade, alive, brightness, basePartials, brightPartials, partialWeights, cutoffGain;
         var weights, tremble, neighborFrequency, trembleDuration, trembleFade;
-        var driftStep, driftAttack, dryEpoch, ambienceLevel;
+        var driftStep, driftAttack, dryEpoch, ambienceLevel, releaseOnNextNote, previewHarmonicTilt;
         bank = NamedControl.kr(\voicingBank, 0);
         frequencies = Select.kr(bank, [
             NamedControl.kr(\voiceFrequenciesA, 65.41!6),
@@ -34,6 +34,7 @@
             Select.kr(bank, [NamedControl.kr(\voiceWeightsA, [1,1,1,1,0,0]),
                 NamedControl.kr(\voiceWeightsB, [1,1,1,1,0,0])])
         } { 1!6 };
+        if(isB) { releaseOnNextNote = NamedControl.kr(\releaseOnNextNote, 0) };
         if(blinkEnabled and: { isB }) {
             tremble = NamedControl.tr(\trembleTrigger, 0);
             neighborFrequency = NamedControl.kr(\trembleFrequency, 440);
@@ -44,7 +45,10 @@
         shade = (groups[1] / groups[0].max(0.18)).clip(1, 5.6);
         brightness = ((shade-1) / ((1/0.18)-1)).clip(0,1) * associationBrightness;
         basePartials = ~winterPartials;
-        brightPartials = [0.65, 0.56, 0.42, 0.30, 0.25, 0.19];
+        previewHarmonicTilt = NamedControl.ir(\previewHarmonicTilt, 0);
+        brightPartials = [0.65, 0.56, 0.42, 0.30, 0.25, 0.19].collect({ |weight, index|
+            weight * ((index+1) ** previewHarmonicTilt)
+        });
         partialWeights = basePartials.collect({ |base, index| base + ((brightPartials[index]-base) * brightness) });
         partialWeights = partialWeights * (basePartials.squared.sum / partialWeights.squared.sum).sqrt;
         cutoffGain = Select.kr(associationBrightness, [shade.sqrt, 1]);
@@ -70,7 +74,9 @@
                 directGain = Ramp.kr((voiceEpoch-dryEpoch).abs < 0.5, 0.008);
                 voiceAttack = Latch.kr(Select.kr(driftStep, [chordAttack, driftAttack]), hit);
             };
-            holdGate = if(isB) { Trig1.kr(hit, 1.6) } { ((counter-slot).abs < 0.5) * gate };
+            holdGate = if(isB) {
+                Trig1.kr(hit, 1.6) * Select.kr(releaseOnNextNote, [1, (counter-slot).abs < 0.5])
+            } { ((counter-slot).abs < 0.5) * gate };
             env = EnvGen.kr(Env.adsr(
                 voiceAttack,
                 if(isB) { 1 } { 2 },
@@ -108,6 +114,6 @@
         } { dry = effectSend };
         signal = XFade2.ar(dry, wet, reverbMix*2-1);
         alive = LagUD.kr(transportAlive, 0.15, 0.5);
-        Out.ar(out, Limiter.ar(LeakDC.ar(signal) * outputTrim * alive * LagUD.kr(1-sensorMuted, 0.15, 0.5), 0.7));
+        Out.ar(out, Limiter.ar(LeakDC.ar(signal) * outputTrim * alive * LagUD.kr(1-sensorMuted, 0.15, 0.5), rolePeakLimit));
     });
 };

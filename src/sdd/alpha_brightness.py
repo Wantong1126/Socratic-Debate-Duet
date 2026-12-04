@@ -21,9 +21,13 @@ class AlphaSettings:
     calibration_guard_seconds: float = 2.
     minimum_valid_seconds: float = 3.
     minimum_separation_ratio: float = 1.25
+    relaxed_calibration: bool = False
 
     def __post_init__(self):
-        if any(not math.isfinite(value) or value <= 0 for value in vars(self).values()):
+        if not isinstance(self.relaxed_calibration, bool):
+            raise ValueError('relaxed_calibration must be a boolean')
+        numeric_settings = (value for name, value in vars(self).items() if name != 'relaxed_calibration')
+        if any(not math.isfinite(value) or value <= 0 for value in numeric_settings):
             raise ValueError('alpha association settings must be finite and positive')
         if self.minimum_separation_ratio <= 1 or 1/self.update_rate_hz >= MAX_SAMPLE_GAP:
             raise ValueError('alpha association requires separation and feature updates faster than the gap limit')
@@ -120,7 +124,8 @@ class AlphaThresholds:
 def calibrate_alpha(observations, spans, settings):
     """Use disjoint, validated windows wholly inside each labelled class."""
     evidence = {}
-    for condition in ('eyes_open', 'eyes_closed'):
+    open_percentile, closed_percentile = (50, 50) if settings.relaxed_calibration else (80, 20)
+    for condition, percentile in (('eyes_open', open_percentile), ('eyes_closed', closed_percentile)):
         label_ranges = spans[condition]
         intervals = [label_ranges] if isinstance(label_ranges, tuple) else label_ranges
         windows = []
@@ -138,11 +143,11 @@ def calibrate_alpha(observations, spans, settings):
         evidence[condition] = dict(label_range_seconds=list(label_ranges),
             used_window_ranges_seconds=[[obs.window_start, obs.sampled_at] for obs in windows],
             valid_seconds=coverage,
-            percentile_uv2=float(np.percentile([obs.power_uv2 for obs in windows],
-                80 if condition == 'eyes_open' else 20)))
+            percentile_uv2=float(np.percentile([obs.power_uv2 for obs in windows], percentile)))
     low, high = (evidence[condition]['percentile_uv2'] for condition in ('eyes_open', 'eyes_closed'))
     if high <= max(low*settings.minimum_separation_ratio, low+np.finfo(float).eps):
-        raise ValueError(f'alpha calibration is not separable: open P80={low:.2f}, closed P20={high:.2f} uV^2')
+        raise ValueError(f'alpha calibration is not separable: open P{open_percentile}={low:.2f}, '
+                         f'closed P{closed_percentile}={high:.2f} uV^2')
     return AlphaThresholds(low+(high-low)/3, low+2*(high-low)/3), evidence
 
 

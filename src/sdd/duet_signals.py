@@ -9,7 +9,7 @@ from .duet_acquisition import ParticipantInput, ROLES
 
 
 class DuetSignals:
-    def __init__(self, role, config, rate, alpha_settings, recovery_warmup):
+    def __init__(self, role, config, rate, alpha_settings, recovery_warmup, *, eog_calibration=None):
         self.eeg = ParticipantInput(role, config, rate, recovery_warmup=recovery_warmup)
         self.rate = rate
         analysis = config['analysis']
@@ -19,8 +19,11 @@ class DuetSignals:
         self.alpha = PosteriorAlpha(analysis, rate, alpha_settings)
         self.posterior = None
         self.last_bad = [(-math.inf, '')]*6
-        self.body = {name: BodyProcessor(name, config['association'][name], rate, self.rail)
-                     for name in ('blink', 'jaw')}
+        association = config['association']
+        self.body = {
+            'blink': BodyProcessor('blink', {**association['blink'], **(eog_calibration or {})}, rate, self.rail),
+            'jaw': BodyProcessor('jaw', association['jaw'], rate, self.rail),
+        }
         self.latest_body = {}
         self.blink_enabled = False
 

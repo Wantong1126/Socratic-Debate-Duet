@@ -745,7 +745,8 @@ def main(argv=None):
     parser.add_argument('--stream-name-b', help='participant B LSL stream name (can disambiguate shared GUI source_id)')
     parser.add_argument('--acquisition-output', type=Path, help='new directory for duet raw and input status records')
     parser.add_argument('--render-performance', action='store_true', help='NRT rendering of the same duet engine')
-    parser.add_argument('--performance-config', type=Path, default=ROOT/'config/performance.json')
+    parser.add_argument('--performance-config', type=Path,
+                        help='live duet defaults to config/first_live.json; diagnostics use config/performance.json')
     parser.add_argument('--performance-output', type=Path)
     parser.add_argument('--parts', choices=('A', 'B', 'duet'), default='duet')
     parser.add_argument('--compare-core', type=Path, help='saved pre-change core for identical-score comparison')
@@ -759,6 +760,9 @@ def main(argv=None):
     parser.add_argument('--check-seconds', type=float, help='per-check manual demonstration duration (default 24s)')
     parser.add_argument('--montage', type=Path, help='confirmed actual live enabled channels/electrode positions/reference/bias JSON')
     args = parser.parse_args(argv)
+    if args.performance_config is None:
+        profile = 'first_live.json' if args.duet and args.mode == 'live' else 'performance.json'
+        args.performance_config = ROOT/'config'/profile
     if args.duet:
         if (not args.performance or args.mode == 'manual' or args.parts != 'duet'
                 or args.acquire_only or args.calibrate_participant or args.blink_acceptance

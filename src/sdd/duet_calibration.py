@@ -82,6 +82,13 @@ class EyeCalibration:
                        f'{max(valid[role] for role in CHANNELS)} per channel; input={health or "ready"}')
         print(f'CAL {self.participant}: {message}', flush=True)
 
+    def protocol_reason(self):
+        if not self.done:
+            return 'protocol_interrupted'
+        if any(segment['valid_windows']['alpha'] < self.minimum_windows for segment in self.segments):
+            return 'insufficient_valid_alpha_windows'
+        return ''
+
     def _summary(self):
         open_segments = self.segments[::2]
         closed_segments = self.segments[1::2]
@@ -100,11 +107,8 @@ class EyeCalibration:
                 energy[role] = dict(reason='insufficient_open_windows')
 
         alpha = None
-        if not self.done:
-            reason = 'protocol_interrupted'
-        elif any(segment['valid_windows']['alpha'] < self.minimum_windows for segment in self.segments):
-            reason = 'insufficient_valid_alpha_windows'
-        else:
+        reason = self.protocol_reason()
+        if not reason:
             opened = [values(segment, 'alpha') for segment in open_segments]
             closed = [values(segment, 'alpha') for segment in closed_segments]
             open_median, open_upper = np.percentile(sum(opened, []), [50, 75])
