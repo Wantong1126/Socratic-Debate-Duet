@@ -48,6 +48,10 @@ def load_performance_config(path=ROOT/'config/performance.json'):
     c = json.loads(Path(path).read_text(encoding='utf-8'))
     # F1 and F4 configurations written before F3 are still usable.
     c.setdefault('selection_beta', DEFAULT_SELECTION_BETA)
+    if c.get('alpha_brightness_mode', 'two_state_preview') not in ('continuous', 'two_state_preview'):
+        raise ValueError('unknown duet alpha brightness mode')
+    if c['roles']['B'].get('timbre', 'winter') not in ('woodwind', 'winter'):
+        raise ValueError('unknown B timbre')
     c.setdefault('speed', {'A': [.125, .5], 'B': [1.25, 5.], 'smoothing_seconds': .25})
     energy_probabilities([0.]*6, [False]*6, c['selection_beta'])
     limits = c['frequency_range_hz']
@@ -143,7 +147,7 @@ class ParticipantState:
     group: int | None = 0
     note_position: int = 0
     speed: float = 1.25
-    brightness: str = 'normal'
+    brightness: str | float = 'normal'
     event_state: str = 'idle'
     pending_target: dict = field(default_factory=dict)
     bank: int = 1
@@ -206,7 +210,8 @@ class PerformanceScheduler:
         messages = []
         for role in ('A', 'B'):
             messages.append(self.engine.start_voice(role, at, silent_start=True))
-            messages += self.engine.set_brightness(role, 'normal', at)
+            if not self.engine.continuous_alpha:
+                messages += self.engine.set_brightness(role, 'normal', at)
         return messages
 
     def update(self, role, energy, valid, jaw=None, *, eog_valid=True):
@@ -314,9 +319,11 @@ class PerformanceEngine:
         if selection_seed is not None and type(selection_seed) is not int:
             raise ValueError('selection seed must be an integer')
         self.config = config
+        self.continuous_alpha = config.get('alpha_brightness_mode') == 'continuous'
         self._selection_rng = {role: random.Random(f'{selection_seed}:{role}')
                                for role in ('A', 'B')} if selection_seed is not None else {}
-        self.states = {role: ParticipantState(role, group=None if self._selection_rng else 0)
+        self.states = {role: ParticipantState(role, group=None if self._selection_rng else 0,
+                                              brightness=.5 if self.continuous_alpha else 'normal')
                        for role in ('A', 'B')}
         self.states['B'].speed = 1/config['note_interval_seconds']
         self.last_time = -1.0
@@ -362,10 +369,14 @@ class PerformanceEngine:
             message.extend(['rolePeakLimit', config['role_peak_limit']])
         if role == 'B' and config['roles']['B'].get('release_on_next_note'):
             message.extend(['releaseOnNextNote', 1])
+        if role == 'B' and config['roles']['B'].get('timbre') == 'woodwind':
+            message.extend(['woodwind', 1])
+        if self.continuous_alpha:
+            message.extend(['continuousBrightness', 1])
         if alpha_association:
             message.extend(['voicingBank', self.states[role].bank, 'associationBrightness', 1])
-            if 'preview_harmonic_tilt' in config:
-                message.extend(['previewHarmonicTilt', config['preview_harmonic_tilt']])
+        if (alpha_association or self.continuous_alpha) and 'preview_harmonic_tilt' in config:
+            message.extend(['previewHarmonicTilt', config['preview_harmonic_tilt']])
         if silent_start:
             self.silent_starts.add(role)
             message.extend(['chordEnabled', 0, 'voicingBank', self.states[role].bank,
@@ -438,19 +449,26 @@ class PerformanceEngine:
             probabilities=probabilities, previous_channel=None if previous is None else previous + 1,
             selected_channel=None if selected is None else selected + 1)
 
-    def set_brightness(self, role, endpoint, at):
+    def set_brightness(self, role, target, at):
         self.node(role)
-        if endpoint not in ('normal', 'bright'):
-            raise ValueError('unknown brightness endpoint')
+        if isinstance(target, str):
+            if target not in ('normal', 'bright'):
+                raise ValueError('unknown brightness endpoint')
+            if self.continuous_alpha:
+                target = float(target == 'bright')
+        elif not self.continuous_alpha or not 0 <= target <= 1:
+            raise ValueError('continuous brightness must be within 0..1')
         messages = []
         if role == 'A' and self.drift:
             if at <= self.drift['handoff_at']:
-                self.states[role].pending_target['brightness'] = endpoint
+                self.states[role].pending_target['brightness'] = target
                 return []
             messages += self.advance_blinks(at)
-        self.states[role].brightness = endpoint
-        weights = self.config['brightness_'+endpoint]
-        messages += self.spectrum_target(role, weights, at)
+        self.states[role].brightness = target
+        if self.continuous_alpha:
+            messages.append([at, ['n_set', self.node(role), 'alphaBrightness', target]])
+        else:
+            messages += self.spectrum_target(role, self.config['brightness_'+target], at)
         return messages
 
     def spectrum_target(self, role, weights, at):
@@ -940,7 +958,19 @@ def play_scores(jobs, inputs, output, *, render, blink, rms_start=1, check_signa
         # Apply each drift step's frequencies and trigger in one OSC bundle.
         bundles = [[at, *(message for _, message in rows)]
                    for at, rows in groupby(score, key=lambda row: row[0])] if blink else score
-        header += '\nscore = '+sc_atom(bundles)+';\n'
+        # A whole show can contain tens of thousands of independent colour updates.
+        # Compile small lists separately so the language's per-function bytecode limit
+        # cannot truncate a long score. Keep simultaneous commands in the same bundle.
+        if len(bundles) > 512:
+            score_path = output/(name+'.score')
+            with score_path.open('w', encoding='utf-8', newline='\n') as rows:
+                for start in range(0, len(bundles), 128):
+                    rows.write(sc_atom(bundles[start:start+128])+'\n')
+            header += ('\nscore = List.new;\nFile.readAllString('+sc_atom(str(score_path))+
+                       ').split(Char.nl).do { |line| if(line.notEmpty) { score.addAll(line.interpret) } };\n'
+                       'score = score.asArray;\n')
+        else:
+            header += '\nscore = '+sc_atom(bundles)+';\n'
         if render:
             body = r'''
 options = ServerOptions.new;

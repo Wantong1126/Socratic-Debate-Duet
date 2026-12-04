@@ -19,6 +19,7 @@
   "brightness_normal": [1, 1, 1, 1],
   "brightness_bright": [0.18, 1, 1, 1],
   "preview_harmonic_tilt": 1.0,
+  "alpha_brightness_mode": "continuous",
   "alpha_association": {
     "power_window_seconds": 1.0,
     "update_rate_hz": 20,
@@ -34,8 +35,8 @@
   "note_interval_seconds": 1.4,
   "chord_crossfade_seconds": 2.5,
   "note_crossfade_seconds": 0.04,
-  "note_attack_seconds": 0.055,
-  "note_release_seconds": 0.16,
+  "note_attack_seconds": 0.065,
+  "note_release_seconds": 0.19,
   "blink": {
     "a_attack_seconds": 0.02,
     "b_duration_seconds": 0.12,
@@ -57,8 +58,8 @@
       "attack_seconds": 2.0, "release_seconds": 3.4
     },
     "B": {
-      "output_trim": 16.0, "release_on_next_note": true,
-      "reverb_mix": 0.15, "reverb_seconds": 2.2, "cutoff_hz": 2800
+      "timbre": "woodwind", "output_trim": 16.0, "release_on_next_note": true,
+      "reverb_mix": 0.20, "reverb_seconds": 3.0, "cutoff_hz": 3200
     }
   },
   "resonance_q": 1.1

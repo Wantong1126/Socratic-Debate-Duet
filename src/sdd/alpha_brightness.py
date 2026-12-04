@@ -1,4 +1,4 @@
-"""Causal posterior alpha and personal two-state calibration, independent of music and cues."""
+"""Causal posterior alpha and personal brightness calibration, independent of music and cues."""
 from collections import deque
 from dataclasses import dataclass
 import math
@@ -121,7 +121,18 @@ class AlphaThresholds:
     enter_uv2: float
 
 
-def calibrate_alpha(observations, spans, settings):
+@dataclass(frozen=True)
+class AlphaScale:
+    dark_uv2: float
+    light_uv2: float
+
+    def brightness(self, power_uv2):
+        # Interpolate signal strength (the square root of power) on the person's own scale.
+        dark, light = math.sqrt(self.dark_uv2), math.sqrt(self.light_uv2)
+        return min(1., max(0., (math.sqrt(power_uv2) - dark) / (light - dark)))
+
+
+def calibrate_alpha(observations, spans, settings, *, continuous=False):
     """Use disjoint, validated windows wholly inside each labelled class."""
     evidence = {}
     open_percentile, closed_percentile = (50, 50) if settings.relaxed_calibration else (80, 20)
@@ -144,6 +155,11 @@ def calibrate_alpha(observations, spans, settings):
             used_window_ranges_seconds=[[obs.window_start, obs.sampled_at] for obs in windows],
             valid_seconds=coverage,
             percentile_uv2=float(np.percentile([obs.power_uv2 for obs in windows], percentile)))
+        if continuous:
+            # A broad range leaves intermediate shades audible outside the usual open/closed values.
+            edge = 10 if condition == 'eyes_open' else 90
+            evidence[condition]['brightness_anchor_uv2'] = float(np.percentile(
+                [obs.power_uv2 for obs in windows], edge))
     low, high = (evidence[condition]['percentile_uv2'] for condition in ('eyes_open', 'eyes_closed'))
     if high <= max(low*settings.minimum_separation_ratio, low+np.finfo(float).eps):
         raise ValueError(f'alpha calibration is not separable: open P{open_percentile}={low:.2f}, '

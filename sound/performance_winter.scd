@@ -25,6 +25,7 @@
         var groups, shade, alive, brightness, basePartials, brightPartials, partialWeights, cutoffGain;
         var weights, tremble, neighborFrequency, trembleDuration, trembleFade;
         var driftStep, driftAttack, dryEpoch, ambienceLevel, releaseOnNextNote, previewHarmonicTilt;
+        var continuous, woodwind, breath;
         bank = NamedControl.kr(\voicingBank, 0);
         frequencies = Select.kr(bank, [
             NamedControl.kr(\voiceFrequenciesA, 65.41!6),
@@ -43,15 +44,25 @@
         };
         groups = Lag.kr(NamedControl.kr(\musicGroups, [1,1,1,1]), 0.35);
         shade = (groups[1] / groups[0].max(0.18)).clip(1, 5.6);
-        brightness = ((shade-1) / ((1/0.18)-1)).clip(0,1) * associationBrightness;
+        continuous = NamedControl.ir(\continuousBrightness, 0);
+        brightness = Select.kr(continuous, [
+            ((shade-1) / ((1/0.18)-1)).clip(0,1) * associationBrightness,
+            Lag.kr(NamedControl.kr(\alphaBrightness, 0.5).clip(0,1), 0.45)
+        ]);
         basePartials = ~winterPartials;
         previewHarmonicTilt = NamedControl.ir(\previewHarmonicTilt, 0);
         brightPartials = [0.65, 0.56, 0.42, 0.30, 0.25, 0.19].collect({ |weight, index|
             weight * ((index+1) ** previewHarmonicTilt)
         });
+        if(isB) {
+            woodwind = NamedControl.ir(\woodwind, 0);
+            // Round fundamental and hollow odd harmonics also follow the blink's neighbor note.
+            basePartials = Select.kr(woodwind, [basePartials, [1, 0.12, 0.32, 0.045, 0.09, 0.02]]);
+            brightPartials = Select.kr(woodwind, [brightPartials, [0.67, 0.41, 0.80, 0.13, 0.31, 0.08]]);
+        };
         partialWeights = basePartials.collect({ |base, index| base + ((brightPartials[index]-base) * brightness) });
         partialWeights = partialWeights * (basePartials.squared.sum / partialWeights.squared.sum).sqrt;
-        cutoffGain = Select.kr(associationBrightness, [shade.sqrt, 1]);
+        cutoffGain = Select.kr(associationBrightness.max(continuous), [shade.sqrt, 1]);
         trigger = if(isB) { NamedControl.tr(\noteTrigger, 0) } {
             (Changed.kr(bank) + Impulse.kr(0)) * chordEnabled
         } * gate;
@@ -99,6 +110,11 @@
             Pan2.ar(tone * env * directGain, if(isB) { 0.08 } { (slot%3-1)*0.25 })
         });
         dry = Mix(voices) * if(isB) { 0.009 } { 0.018 };
+        if(isB) {
+            // A repeatable air sound follows the phrase and falls silent between notes.
+            breath = BPF.ar(Hasher.ar(Phasor.ar(0, 1, 0, 1048576)), 1900 + (brightness * 650), 0.75);
+            dry = dry + (breath * Amplitude.kr(dry, 0.03, 0.08) * 0.18 * woodwind);
+        };
         feedback = LocalIn.ar(2);
         echo = DelayC.ar(dry + (feedback * 0.35), 0.7, [0.45,0.65]);
         echo = LPF.ar(HPF.ar(echo, 180), 2600);

@@ -16,7 +16,7 @@
 | 职责 | 当前实现 | 边界 |
 | --- | --- | --- |
 | 双路输入与连接 | src/window_engine.py、src/sdd/duet_acquisition.py | 显式绑定独立 A/B outlet，复用 LSL 发现与时间映射 |
-| EEG 特征 | src/sdd/duet_signals.py、src/eeg_preprocessing.py、src/eeg_control_session.py、src/sdd/alpha_brightness.py | 复用六通道功率与因果滤波。每人分别维护质量、EEG 基线和 alpha 两态 |
+| EEG 特征 | src/sdd/duet_signals.py、src/eeg_preprocessing.py、src/eeg_control_session.py、src/sdd/alpha_brightness.py | 复用六通道功率与因果滤波。每人分别维护质量、EEG 基线和连续的个人明暗刻度 |
 | EOG/EMG | src/sdd/association_features.py | 保留独立原始列、滤波与候选事件；EMG 输出只成为 speed 输入；禁止 EEG 低通误用于 EMG |
 | 音乐决策 | src/sdd/performance.py | PerformanceEngine 维护独立音组、逐音、brightness 和短音高动作 |
 | 调度与事件仲裁 | src/sdd/performance.py 中的 PerformanceScheduler | A 选弦、B 五秒选组和 B 逐音时钟。正式阶段增加共享保持和事件门控 |
@@ -111,22 +111,15 @@ python -m src.sdd.mapping_audition --performance --mode replay --session config/
 
 历史诊断保留合成 fixture 与测试。真实 CH8 raw 重算和合成实时音频链路已验证。B 音符槽位为 36，覆盖 5 音/秒及现有 release 的重叠。speed 诊断用固定 EEG 概率观察速度。手动速度对照见 [操作指南](LISTENING_GUIDE.md)。
 
-### F4 — Alpha 两态 brightness
+### F4 — 个人预演与合奏的连续明暗
 
-状态：两态 alpha 用于个人预演。已验证 A/B 各自预演和转入普通 brightness，扬声器听感待验收。单人重放见 [F4 分项验收](F4_ACCEPTANCE.md)。
+2026-12-04 首演采用连续映射。每人独立用三轮有效睁闭眼数据定出暗端和亮端，之后把每个新的 1 秒 alpha 强度直接换算成亮度。合成器平滑地调节同一个音的泛音，音高、速度和整体音量设定保持稳定。具体公式见 [需求基准 §4.3](REQUIREMENTS.md#43-每个人自己的明暗刻度)。
 
-单人 `--performance --alpha-association --mode replay` 复用带标注的 A 原始记录，首对睁/闭标签用于拟合，其余段按 P3/P4 因果功率判定。留出的后段用相同和弦、声部、包络和空间参数渲染连续版与两态版。正式入口分别使用 A/B 的三轮记录拟合，按顺序为每人播放一个固定和弦的 Winter 预演声部。
+- 个人预演共用同一个持续和弦，以便两人分别听熟自己的变化。
+- 正式演奏中，A 改变自己的低和弦，B 改变自己的木管单音。各自控制范围独立，信号缺失时保留上一颜色。
+- 验收时检查中间亮度也能保持，单独改变 A 或 B 只更新对应声音。A 眨眼的短动作结束后使用最新的 A 亮度，B 同时继续。对照试听用同一段素材和相近响度。
 
-对应：AL-01/02/03/04、ST-01/02/04、CAL-02、RT-01/02；阶段与现场要求仅验证本分项涉及的路径。
-
-- 替换连续 alpha→brightness 逻辑：本人双类校准→正常/增强状态→固定频谱目标。
-- 使用合理滞回和短证据时间降低抖动；保留未知质量状态。
-- 降低现有两秒窗口与多层平滑带来的延迟；评估短窗或因果带通功率估计，不通过削弱质量检查假装实时。
-- OSC/合成端接收的是频谱目标及状态变化，不能拿提示阶段直接控制声音。
-- 保持持续声源，音色响应不重新触发声音的慢 attack。
-- performance 的 brightness 维持普通端点。
-
-验收：普通/增强态内部不微调；只有状态进入/退出产生明暗过渡；睁眼但 alpha 达标也可触发；假 cue 不能触发；同一和弦的高低频谱占比与听感有明确差异。
+早期单人两态诊断及按旧设置保存的录制继续可重放。历史结果见 [F4 分项验收](F4_ACCEPTANCE.md)。
 
 延迟报告区分采样、特征、状态确认、发送和音频结果。没有动作真值/音频回环时，不把 cue 时间或已发送日志当端到端延迟证明。
 
@@ -243,7 +236,7 @@ WAV 为 48 kHz 双声道，无削波，末尾 0.3 秒静音。用独立的干声
 | 行为 | 需要确认的结果 |
 | --- | --- |
 | 双路隔离 | A 的输入不能误改 B 的选组或速度；明确的 A 全无效共享 hold 除外 |
-| 明暗 | 真实 alpha 状态决定固定两端，提示按键不能制造状态 |
+| 明暗 | 同一段原始数据可重放连续的中间明暗。预演和正式阶段都由本人控制，提示键只标记时间 |
 | 独立速度 | jaw 只改各人的指定 speed，B 五秒组周期保持独立 |
 | 途中换组 | B 在下一单音进入新组，不等旧轮完成 |
 | A drift 与优先级 | 整组逐格起音，0.25 秒下行、0.25 秒返回；手势结束后应用新设置，尾音继续，B 不停 |
@@ -262,7 +255,7 @@ WAV 为 48 kHz 双声道，无削波，末尾 0.3 秒静音。用独立的干声
 | F1 双声部基础 | 实现/软件与音频验证通过，待试听 | performance.py、performance.json、现有核心；[验收与命令](F1_ACCEPTANCE.md) |
 | F2 双人采集/校准/阶段 | 采集、校准、重放与正式阶段接通。原 outlet 暂停可恢复，发布端重建后重启会话。真人佩戴待验 | duet_acquisition.py、duet_calibration.py；[验收与命令](F2_ACCEPTANCE.md) |
 | F3 概率与时钟 | 本人基线、咬肌与三个演奏时钟接通。真人完整演出及听感待验 | performance.py 中 PerformanceScheduler、RateClock |
-| F4 alpha 两态 | 单人重放及双流中的个人预演、正式普通亮度切换已接通。真人听感待验 | `alpha_brightness.py`、`alpha_association.py`；[验收与命令](F4_ACCEPTANCE.md) |
+| F4 alpha 明暗 | 首演支持个人预演、正式各自渐变，旧版两态可按原配置重放。现场听感由参与者确认 | `alpha_brightness.py`、`duet_performance.py`、`performance_winter.scd` |
 | F5 音高事件 | A/B 手动事件及 WAV 已验证，待试听与真人检测 | `performance.py`、`performance_winter.scd`；见本节试听记录 |
 | F6 无效与恢复 | 调度状态表、手势回返和恢复通过可控时钟测试 | `PerformanceScheduler`、`PerformanceHealthTests` |
 | F7 集成与双人验收 | 正式 live 和 raw replay 接通。真人双人现场待验 | `duet_performance.py`、`duet_signals.py`、`duet_audio.py`；[操作指南](LISTENING_GUIDE.md) |

@@ -5,7 +5,7 @@ import unittest
 
 import numpy as np
 
-from src.sdd.alpha_brightness import AlphaObservation
+from src.sdd.alpha_brightness import AlphaObservation, AlphaScale
 from src.sdd.association_check import load_processing
 from src.sdd.duet_acquisition import ROLES
 from src.sdd.duet_performance import DuetPerformance, ReplayComparison
@@ -13,6 +13,61 @@ from src.sdd.performance import PerformanceEngine, load_performance_config
 
 
 class DuetCalibrationIntegrationTests(unittest.TestCase):
+    def test_continuous_alpha_reaches_the_preview_and_only_its_own_formal_voice(self):
+        root = Path(__file__).resolve().parents[1]
+        music = load_performance_config(root/'config/first_live.json')
+        duet = DuetPerformance(load_processing(root/'config/association_check.json'), music,
+                               8, ReplayComparison(), sound=lambda *_: None, prompt=lambda *_, **__: None)
+        for role in 'AB':
+            duet.raw(0., dict(participant_id=role, sample_rate=250., channels=ROLES, units=['uV']*8,
+                              samples=[[0.]*8], acquisition_quality=dict(mapped_sampled_at=[0.])))
+        duet.alpha_scales = {'A': AlphaScale(4., 36.), 'B': AlphaScale(16., 144.)}
+        duet._stage('alpha')
+        duet._new_preview()
+        for i, power in enumerate((1., 9., 16., 25., 49.)):
+            duet.at = float(i)
+            duet.signals['A'].posterior = AlphaObservation(duet.at, duet.at-1, power)
+            duet._advance_preview({'alpha': ''})
+        def colours():
+            return [(msg[1], msg[3]) for _, msg in duet.messages if msg[0] == 'n_set'
+                    and msg[2] == 'alphaBrightness']
+        self.assertEqual(colours(), [(duet.preview_node, x) for x in (0., .25, .5, .75, 1.)])
+        duet.messages.clear()
+        duet.at = 5.
+        duet._stage('performance')
+        starts = duet.music_scheduler.start(duet.at)
+        self.assertEqual([('continuousBrightness' in m, 'woodwind' in m) for _, m in starts],
+                         [(True, False), (True, True)])
+        quality = {role: dict(energy=[1.]*6, eeg=dict.fromkeys(ROLES[:6], ''), amount=0., blink='', alpha='')
+                   for role in 'AB'}
+        for role in 'AB':
+            duet.signals[role].posterior = AlphaObservation(5., 4., 25.)
+        duet._advance_music(quality)
+        self.assertEqual(colours(), [(1000, .75), (1001, .125)])
+        duet.messages.clear()
+        duet.at = 5.06
+        duet.signals['A'].posterior = AlphaObservation(5.06, reason='posterior_saturation')
+        quality['A']['alpha'] = 'posterior_saturation'
+        duet.signals['B'].posterior = AlphaObservation(5.06, 4.06, 100.)
+        duet._advance_music(quality)
+        duet._advance_music(quality)
+        self.assertEqual(colours(), [(1001, .75)])
+        self.assertEqual(duet.engine.states['A'].brightness, .75)
+
+    def test_only_latest_a_colour_waits_for_drift_while_b_keeps_changing(self):
+        root = Path(__file__).resolve().parents[1]
+        music = load_performance_config(root/'config/first_live.json')
+        engine = PerformanceEngine(music)
+        engine.set_performance(True, 0.)
+        engine.emit_voicing('A', 1.)
+        engine.accept_blink('A', dict(event_id='A1', t=1., onset_t=1., valid=True), 1.)
+        self.assertIsNotNone(engine.drift)
+        for at, level in ((1.1, .23), (1.3, .67)):
+            self.assertEqual(engine.set_brightness('A', level, at), [])
+        self.assertEqual(engine.set_brightness('B', .34, 1.4), [[1.4, ['n_set', 1001, 'alphaBrightness', .34]]])
+        deadline = engine.drift['handoff_at']
+        self.assertEqual(engine.advance_blinks(deadline), [[deadline, ['n_set', 1000, 'alphaBrightness', .67]]])
+
     def test_tremble_exposes_a_new_notes_attack_and_returns_before_the_fastest_next_note(self):
         root = Path(__file__).resolve().parents[1]
         music = load_performance_config(root/'config/first_live.json')

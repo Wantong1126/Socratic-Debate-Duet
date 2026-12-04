@@ -1,10 +1,10 @@
 # Socratic Debate Duet（SDD）
 
-正式双人入口使用同一个 `python -m src.sdd.mapping_audition` 命令。连接两路 OpenBCI 原始 LSL 流，按终端提示完成 A、B 各自的校准和 alpha 预演，再进入 Winter 双声部演奏。退出会保存双路 raw、阶段、质量和音乐事件。
+正式双人入口使用 `python -m src.sdd.mapping_audition`。两人先轮流用一个固定和弦熟悉自己 alpha 带来的明暗变化。正式演奏中，A 的低和弦和 B 的高音木管旋律各自随本人的 alpha 渐亮渐暗。退出会保存双路原始数据、阶段和音乐事件。
 
 ```powershell
 $take = Join-Path $PWD "recordings/duet_$(Get-Date -Format yyyyMMdd_HHmmss)"
-python -m src.sdd.mapping_audition --performance --duet --mode live --stream-name-a "participant_A" --stream-name-b "participant_B" --confirm-live-hardware --acquisition-output $take
+python -m src.sdd.mapping_audition --performance --duet --mode live --stream-name-a "participant_B" --stream-name-b "participant_A" --confirm-live-hardware --acquisition-output $take
 # 按 Q 停止后，在同一 PowerShell 运行
 python -m src.sdd.mapping_audition --performance --duet --mode replay --session $take
 ```

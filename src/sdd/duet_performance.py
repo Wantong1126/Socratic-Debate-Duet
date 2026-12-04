@@ -12,7 +12,7 @@ import uuid
 
 import numpy as np
 
-from .alpha_brightness import AlphaDetector, AlphaObservation, AlphaSettings, calibrate_alpha
+from .alpha_brightness import AlphaDetector, AlphaObservation, AlphaScale, AlphaSettings, calibrate_alpha
 from .association_check import load_processing, phase_plan
 from .duet_acquisition import ROLES, _json_samples, connect_inputs
 from .duet_calibration import EyeCalibration
@@ -41,6 +41,9 @@ class DuetPerformance:
         self.alpha_observations = []
         self.alpha_pending = []
         self.detector = self.alpha_quality = None
+        self.continuous_alpha = music.get('alpha_brightness_mode') == 'continuous'
+        self.alpha_scales = {}
+        self.last_alpha_sample = {}
         self.preview = PerformanceEngine(music)
         self.preview_node = 1002
         self.preview_audible = False
@@ -70,6 +73,7 @@ class DuetPerformance:
 
     def _stage(self, stage):
         self.stage, self.stage_at = stage, self.at
+        self.last_alpha_sample.clear()
         self.eog_check_since = None
         self._record('stage', dict(stage=stage, participant_id=self.role))
         text = {
@@ -115,7 +119,8 @@ class DuetPerformance:
             spans = {condition: [(segment['start_monotonic'], segment['end_monotonic'])
                                  for segment in self.eye.segments if segment['condition'] == condition]
                      for condition in ('eyes_open', 'eyes_closed')}
-            thresholds, evidence = calibrate_alpha(self.alpha_observations, spans, self.alpha_settings)
+            thresholds, evidence = calibrate_alpha(self.alpha_observations, spans, self.alpha_settings,
+                                                   continuous=self.continuous_alpha)
         except ValueError as exc:
             self._record('alpha_calibration', dict(participant_id=self.role, reason=str(exc)))
             self._say(f'{self.role} alpha 校准未通过（{exc}）。重新开始三轮。')
@@ -123,15 +128,22 @@ class DuetPerformance:
             self.alpha_observations.clear()
             self._stage('eyes')
             return
-        self._record('alpha_calibration', dict(participant_id=self.role,
-                     thresholds_uv2=asdict(thresholds), evidence=evidence))
+        fit = dict(participant_id=self.role, evidence=evidence)
+        if self.continuous_alpha:
+            scale = AlphaScale(*(evidence[condition]['brightness_anchor_uv2']
+                                 for condition in ('eyes_open', 'eyes_closed')))
+            self.alpha_scales[self.role] = scale
+            fit['brightness_scale'] = asdict(scale)
+        else:
+            self.detector = AlphaDetector(thresholds, self.alpha_settings.confirmation_seconds)
+            fit['thresholds_uv2'] = asdict(thresholds)
+        self._record('alpha_calibration', fit)
         if self.alpha_settings.relaxed_calibration:
             opened = evidence['eyes_open']['percentile_uv2']
             closed = evidence['eyes_closed']['percentile_uv2']
             self._say(f'{self.role} alpha 校准通过。{self.alpha_settings.power_window_seconds:g} 秒功率窗，'
                       f'睁眼中位数 {opened:.1f}、闭眼中位数 {closed:.1f} µV²。')
         self.baselines[self.role] = summary['energy_baselines']
-        self.detector = AlphaDetector(thresholds, self.alpha_settings.confirmation_seconds)
         self._new_preview()
         self.alpha_observations.clear()
         self._stage('alpha')
@@ -221,11 +233,21 @@ class DuetPerformance:
         preview = role == self.role and self.stage == 'alpha'
         signals.eeg.calibration = self.eye if eyes else None
         observations = signals.add(samples, stamps, lambda sample_at: self._body_phases(role, sample_at),
-                                   track_alpha=eyes or preview)
+                                   track_alpha=eyes or preview or role in self.alpha_scales)
         if eyes and self.eye.started is not None:
             self.alpha_observations.extend(obs for obs in observations if obs.sampled_at >= self.eye.started)
-        if preview:
+        if preview and not self.continuous_alpha:
             self.alpha_pending.extend(obs for obs in observations if obs.sampled_at >= self.stage_at)
+
+    def _alpha_target(self, role):
+        obs = self.signals[role].posterior
+        if self.last_alpha_sample.get(role) == obs.sampled_at:
+            return None
+        self.last_alpha_sample[role] = obs.sampled_at
+        level = self.alpha_scales[role].brightness(obs.power_uv2)
+        self._record('alpha_brightness', dict(participant_id=role, stage=self.stage,
+                     sampled_at=obs.sampled_at, power_uv2=obs.power_uv2, brightness=level))
+        return level
 
     def _advance_preview(self, quality):
         reason = quality['alpha']
@@ -234,14 +256,23 @@ class DuetPerformance:
             self._record('alpha_quality', dict(participant_id=self.role, reason=reason))
             self._say(f'{self.role} alpha {"未知 " + reason if reason else "有效"}')
         if reason:
-            self.detector.update(AlphaObservation(self.at, reason=reason))
+            if self.detector:
+                self.detector.update(AlphaObservation(self.at, reason=reason))
+            self.alpha_pending.clear()
+            return
         elif not self.preview_audible:
             self.preview_audible = True
             self._preview_messages([self.preview.start_voice('A', self.at, alpha_association=True,
                                                             silent_start=True)])
-            self._preview_messages(self.preview.set_brightness('A', 'normal', self.at))
+            if not self.continuous_alpha:
+                self._preview_messages(self.preview.set_brightness('A', 'normal', self.at))
             self._preview_messages(self.preview.emit_voicing('A', self.at))
-        for obs in self.alpha_pending if not reason else ():
+        if self.continuous_alpha:
+            level = self._alpha_target(self.role)
+            if level is not None:
+                self._preview_messages(self.preview.set_brightness('A', level, self.at))
+            return
+        for obs in self.alpha_pending:
             evidence_at = self.detector.update(obs)
             if evidence_at is not None:
                 endpoint = 'bright' if self.detector.state == 'enhanced' else 'normal'
@@ -254,6 +285,8 @@ class DuetPerformance:
     def _advance_music(self, quality):
         scheduler = self.music_scheduler
         previous_note = self.engine.last_b_note
+        if self.continuous_alpha and quality['A']['alpha']:
+            self.engine.states['A'].pending_target.pop('brightness', None)
         for role, status in quality.items():
             scheduler.update(role, status['energy'], [not reason for reason in status['eeg'].values()],
                              status['amount'], eog_valid=not status['blink'])
@@ -272,6 +305,10 @@ class DuetPerformance:
                 blink.cancel_event(self.at, 'performance_input_unavailable')
                 blink.armed = False
             signals.blink_enabled = enabled
+            if self.continuous_alpha and scheduler.mode[role] == 'normal' and not quality[role]['alpha']:
+                level = self._alpha_target(role)
+                if level is not None:
+                    self.messages += self.engine.set_brightness(role, level, self.at)
         for decision in scheduler.decisions:
             self._record('group_selection', decision)
         scheduler.decisions.clear()
@@ -336,15 +373,19 @@ class DuetPerformance:
         for role, status in quality.items():
             row = {key: status[key] for key in ('stream', 'eeg', 'blink', 'jaw', 'alpha')}
             if self.stage == 'performance':
-                row.pop('alpha')
+                if not self.continuous_alpha:
+                    row.pop('alpha')
                 row['music'] = self.music_scheduler.mode[role]
             if self.last_quality.get(role) != row:
                 self._record('input_quality', dict(participant_id=role, **row))
                 self.last_quality[role] = row
                 if self.stage == 'performance':
+                    alpha_status = ''
+                    if self.continuous_alpha:
+                        alpha_status = ' 明暗保持' if row['alpha'] or row['music'] != 'normal' else ' 明暗有效'
                     self._say(f'{role} {row["music"]} '
                               f'EEG={sum(not reason for reason in row["eeg"].values())}/6 '
-                              f'EOG={row["blink"] or "valid"} EMG={row["jaw"] or "valid"}')
+                              f'EOG={row["blink"] or "valid"} EMG={row["jaw"] or "valid"}{alpha_status}')
         self._flush()
 
     def _flush(self):
@@ -496,7 +537,7 @@ def live_duet(args, output):
 
 class ReplayComparison:
     kinds = {'stage', 'calibration_marker', 'calibration_segment', 'calibration_summary',
-             'alpha_calibration', 'alpha_quality', 'alpha_transition', 'jaw_marker', 'body_calibration',
+             'alpha_calibration', 'alpha_quality', 'alpha_transition', 'alpha_brightness', 'jaw_marker', 'body_calibration',
              'input_quality', 'group_selection', 'blink', 'b_note', 'music', 'eog_check'}
 
     def __init__(self):
