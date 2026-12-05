@@ -49,6 +49,7 @@ class DuetPerformance:
         self.preview_audible = False
         self.eog_check_since = None
         self.eog_peak = None
+        self.eog_normalized_peak = None
         self.jaw_plan = [(phase, duration) for phase, duration in phase_plan('jaw', processing)
                          if phase.startswith('calibration_')]
         blink = processing['association']['blink']
@@ -178,6 +179,7 @@ class DuetPerformance:
                 self._say(f'{self.role} 尚无有效 CH7 基线，按 R 重采。')
             else:
                 self.eog_check_since, self.eog_peak = at, None
+                self.eog_normalized_peak = None
                 self._say(f'{self.role} 请在接下来 4 秒内自然眨一次眼。')
         elif key == ' ' and self.stage == 'eyes':
             if self.eye.started is None:
@@ -342,16 +344,26 @@ class DuetPerformance:
             # Use only a valid rolling window wholly inside this prompted check.
             if (not quality[self.role]['blink'] and blink.last_time is not None
                     and blink.last_time - blink.size/blink.rate >= self.eog_check_since):
-                peak = max(map(abs, blink.filtered))
-                self.eog_peak = max(self.eog_peak or 0., peak)
+                if blink.blink_stats is None:
+                    self.eog_peak = max(self.eog_peak or 0., max(map(abs, blink.filtered)))
+                else:
+                    center, scale, bounds = blink.blink_stats
+                    peak = max(abs(sample-center) for sample in blink.filtered)
+                    peak_z = peak/scale
+                    if self.eog_normalized_peak is None or peak_z > self.eog_normalized_peak[0]:
+                        self.eog_peak = peak
+                        self.eog_normalized_peak = (peak_z, bounds[1])
             if at-self.eog_check_since >= 4:
                 self.eog_check_since = None
-                enter = blink.bounds[1]
-                self._record('eog_check', dict(participant_id=self.role, peak_uv=self.eog_peak,
-                                               enter_uv=enter))
+                result = dict(participant_id=self.role, peak_uv=self.eog_peak, enter_uv=blink.bounds[1])
+                if self.eog_normalized_peak is not None:
+                    peak_z, enter = self.eog_normalized_peak
+                    result.update(peak_z=peak_z, enter_z=blink.config['enter_mad'], enter_uv=enter)
+                self._record('eog_check', result)
                 if self.eog_peak is None:
                     self._say(f'{self.role} CH7 没有有效采样窗。')
                 else:
+                    enter = result['enter_uv']
                     reached = '达到' if self.eog_peak >= enter else '低于'
                     self._say(f'{self.role} CH7 峰值 {self.eog_peak:.0f} µV，{reached}触发线 {enter:.0f} µV。')
         elif self.stage == 'jaw':

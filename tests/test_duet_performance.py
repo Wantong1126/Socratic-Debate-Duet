@@ -92,7 +92,6 @@ class DuetCalibrationIntegrationTests(unittest.TestCase):
         duet = DuetPerformance(config, music, 8, ReplayComparison(), sound=lambda *_: None)
         # Give both roles identical input so only the configured sensitivity differs.
         baseline = np.tile([-20., -10., 0., 10., 20.], 500)
-        floor = np.percentile(abs(baseline), 95)
         scale = 1.4826*np.median(abs(baseline-np.median(baseline)))
         for role, enter_mad, exit_mad in [('A', 3., 1.5), ('B', 8., 3.)]:
             duet.raw(0., dict(participant_id=role, sample_rate=250., channels=ROLES,
@@ -100,8 +99,7 @@ class DuetCalibrationIntegrationTests(unittest.TestCase):
             body = duet.signals[role].body['blink']
             body.baseline = list(baseline)
             body.freeze()
-            enter = floor + enter_mad*scale
-            np.testing.assert_allclose(body.bounds, [min(.8*enter, floor+exit_mad*scale), enter])
+            np.testing.assert_allclose(body.bounds, [exit_mad*scale, enter_mad*scale])
             self.assertEqual(duet.signals[role].body['jaw'].config, config['association']['jaw'])
         self.assertEqual(config['association']['blink']['enter_mad'], 8.)
 
@@ -187,6 +185,8 @@ class DuetCalibrationIntegrationTests(unittest.TestCase):
         checks = [json.loads(row)['data'] for row in duet.recorder.output if json.loads(row)['kind'] == 'eog_check']
         self.assertEqual(len(checks), 1)
         self.assertGreater(checks[0]['peak_uv'], 0.)
-        self.assertEqual(checks[0]['enter_uv'], blink.bounds[1])
+        self.assertEqual(checks[0]['enter_z'], blink.config['enter_mad'])
+        self.assertAlmostEqual(checks[0]['peak_uv']/checks[0]['enter_uv'],
+                               checks[0]['peak_z']/checks[0]['enter_z'])
         self.assertEqual(blink.events, [])
         self.assertFalse(duet.signals['A'].blink_enabled)

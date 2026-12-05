@@ -35,8 +35,7 @@
   "note_interval_seconds": 1.4,
   "chord_crossfade_seconds": 2.5,
   "note_crossfade_seconds": 0.04,
-  "note_attack_seconds": 0.065,
-  "note_release_seconds": 0.19,
+  "note_envelope": {"attack_limit_seconds": 0.16, "release_limit_seconds": 0.75, "release_ratio": 0.95},
   "blink": {
     "a_attack_seconds": 0.02,
     "b_duration_seconds": 0.12,
@@ -58,7 +57,7 @@
       "attack_seconds": 2.0, "release_seconds": 3.4
     },
     "B": {
-      "timbre": "woodwind", "output_trim": 16.0, "release_on_next_note": true,
+      "timbre": "woodwind", "output_trim": 16.0,
       "reverb_mix": 0.20, "reverb_seconds": 3.0, "cutoff_hz": 3200
     }
   },

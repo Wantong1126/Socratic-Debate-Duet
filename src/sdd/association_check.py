@@ -64,6 +64,7 @@ def load_processing(path):
     config = tomllib.loads((ROOT/'config/live_eeg.toml').read_text(encoding='utf-8'))
     config['association'] = json.loads(Path(path).read_text(encoding='utf-8'))
     c = config['association']
+    c['blink'].setdefault('adaptive_window_seconds', 6.)
     if not c['gap_seconds'] < c.get('recoverable_gap_seconds', .2) < c['outage_seconds']:
         raise ValueError('recoverable_gap_seconds must be between gap_seconds and outage_seconds')
     if sorted(c['order']) != ['alpha', 'blink', 'jaw']:

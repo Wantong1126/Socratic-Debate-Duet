@@ -38,7 +38,7 @@ class BodyProcessor:
     def reset(self, *, keep_calibration=False):
         if keep_calibration:
             calibration = (self.baseline, self.relax, self.active, self.bounds,
-                           self.scale, self.calibration_reason)
+                           self.calibration_reason, self.blink_history, self.blink_stats)
         c = self.config
         self.filter = StreamingEEGPreprocessor(self.rate, EEGFilterConfig(
             highpass_hz=c['highpass_hz'], lowpass_hz=c['lowpass_hz'],
@@ -53,7 +53,10 @@ class BodyProcessor:
         self.step = max(1, round(self.rate/c['update_hz']))
         self.baseline, self.relax, self.active = [], [], []
         self.bounds = None
-        self.scale = None
+        history_seconds = c.get('adaptive_window_seconds') if self.name == 'blink' else None
+        self.blink_history = (deque(maxlen=max(2, round(history_seconds*self.rate)))
+                              if history_seconds is not None else None)
+        self.blink_stats = self.pending_blink_stats = None
         self.smoothed = None
         self.calibration_reason = 'calibration_pending'
         self.pending = None
@@ -64,7 +67,7 @@ class BodyProcessor:
         self.quality_reason = 'window_pending'
         if keep_calibration:
             (self.baseline, self.relax, self.active, self.bounds,
-             self.scale, self.calibration_reason) = calibration
+             self.calibration_reason, self.blink_history, self.blink_stats) = calibration
 
     def short_gap(self, at):
         """Invalidate a short missing interval without discarding frozen calibration."""
@@ -78,13 +81,30 @@ class BodyProcessor:
 
     def _event(self, at, valid, reason):
         start, peak = self.pending
-        self.events.append(dict(event_id=f'{self.name}-{self.event_seq}', t=at,
+        event = dict(event_id=f'{self.name}-{self.event_seq}', t=at,
             onset_t=start, duration_seconds=at-start, peak_uv=peak,
             valid=bool(valid), reason=reason, thresholds_uv=self.bounds,
-            feature='absolute causal 0.5-10Hz EOG threshold excursion'))
+            feature='absolute causal 0.5-10Hz EOG threshold excursion')
+        if self.pending_blink_stats is not None:
+            center, scale, bounds = self.pending_blink_stats
+            event.update(thresholds_uv=bounds, baseline_center_uv=center, baseline_scale_uv=scale,
+                         peak_z=peak/scale, feature='rolling robust absolute EOG z-score excursion')
+        self.events.append(event)
         self.event_seq += 1
         self.pending = None
+        self.pending_blink_stats = None
         self.last_event_end = at
+
+    @staticmethod
+    def _robust_location_scale(values):
+        samples = np.asarray(values)
+        center = float(np.median(samples))
+        return center, float(1.4826*np.median(abs(samples-center)))
+
+    def _blink_statistics(self, center, scale):
+        c = self.config
+        scale = max(scale, c['minimum_baseline_scale_uv'])
+        return center, scale, [c['exit_mad']*scale, c['enter_mad']*scale]
 
     def freeze(self):
         if self.bounds is not None:
@@ -106,17 +126,19 @@ class BodyProcessor:
             if len(self.baseline) < required:
                 self.calibration_reason = 'insufficient_valid_EOG_baseline'
                 return
-            center = float(np.median(self.baseline))
-            scale = float(1.4826*np.median(abs(np.asarray(self.baseline)-center)))
+            center, scale = self._robust_location_scale(self.baseline)
             if scale < c['minimum_baseline_scale_uv']:
                 self.calibration_reason = 'degenerate_EOG_baseline'
                 return
-            self.scale = scale
-            # Absolute amplitude baseline accounts for asymmetric rest noise.
-            floor = float(np.percentile(abs(np.asarray(self.baseline)), 95))
-            enter = max(c['minimum_threshold_uv'], floor+c['enter_mad']*scale)
-            exit_ = min(enter*.8, floor+c['exit_mad']*scale)
-            self.bounds = [exit_, enter]
+            if self.blink_history is not None:
+                self.blink_history.extend(self.baseline)
+                self.blink_stats = self._blink_statistics(center, scale)
+                self.bounds = self.blink_stats[2]
+            else:
+                # Recompute archived recordings with their original detector.
+                floor = float(np.percentile(abs(np.asarray(self.baseline)), 95))
+                enter = max(c['minimum_threshold_uv'], floor+c['enter_mad']*scale)
+                self.bounds = [min(enter*.8, floor+c['exit_mad']*scale), enter]
         self.calibration_reason = ''
 
     def add_sample(self, value, at, phase, *, events_enabled=True):
@@ -161,15 +183,18 @@ class BodyProcessor:
             elif phase == 'calibration_bite':
                 self.active.append(rms)
         if events_enabled and self.name == 'blink' and self.bounds is not None:
-            amplitude = abs(y)
+            stats = self.pending_blink_stats or self.blink_stats
+            center, _, thresholds = stats if stats is not None else (0., None, self.bounds)
+            amplitude = abs(y-center)
             if not quality_ok:
                 self.cancel_event(at, reason)
             elif self.pending is None:
-                if amplitude <= self.bounds[0]:
+                if amplitude <= thresholds[0]:
                     self.armed = True
-                if self.armed and amplitude >= self.bounds[1]:
+                if self.armed and amplitude >= thresholds[1]:
                     self.armed = False
                     self.pending = (at, amplitude)
+                    self.pending_blink_stats = stats
                     if at-self.last_event_end < c['refractory_seconds']:
                         self._event(at, False, 'refractory')
             else:
@@ -178,11 +203,17 @@ class BodyProcessor:
                 duration = at-onset
                 if duration > c['max_duration_seconds']:
                     self._event(at, False, 'duration_too_long')
-                elif amplitude <= self.bounds[0]:
+                elif amplitude <= thresholds[0]:
                     self._event(at, duration >= c['min_duration_seconds'],
                         '' if duration >= c['min_duration_seconds'] else 'duration_too_short')
+        # Today's sample cannot move its own trigger line. Robust statistics resist
+        # brief excursions, and a pending candidate keeps its onset reference.
+        if self.blink_stats is not None and quality_ok:
+            self.blink_history.append(y)
         if self.count % self.step != 0:
             return
+        if self.blink_stats is not None and quality_ok:
+            self.blink_stats = self._blink_statistics(*self._robust_location_scale(self.blink_history))
         amount = None
         valid = quality_ok and self.bounds is not None
         if valid and self.name == 'jaw':
@@ -196,7 +227,8 @@ class BodyProcessor:
         self.rows.append(dict(t=at, input=self.name, valid=bool(valid),
             quality_valid=quality_ok, reason=reason or (self.calibration_reason if not valid else ''),
             quality={f'CH{CHANNELS[self.name][0]+1}': reason}, phase=phase,
-            amount=amount, rms_uv=rms, filtered_uv=y, bounds_uv=self.bounds,
+            amount=amount, rms_uv=rms, filtered_uv=y,
+            bounds_uv=self.blink_stats[2] if self.blink_stats is not None else self.bounds,
             processing_support_seconds=self.size/self.rate))
 
 

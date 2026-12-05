@@ -17,15 +17,16 @@ class PerformanceTests(unittest.TestCase):
         self.config['note_interval_seconds'] = .8
         self.engine = PerformanceEngine(self.config)
 
-    def test_b_fastest_notes_allow_independent_long_tails(self):
-        self.assertGreater(self.config['note_release_seconds'], 3)
+    def test_b_sends_current_interval_only_at_note_onset(self):
+        self.assertEqual(self.engine.advance(0)[-1][1][-4:], ['noteInterval', .8, 'noteTrigger', 1])
         self.engine.states['B'].speed = 5
-        self.assertEqual(len(self.engine.advance(0)), 3)
-        self.assertEqual(self.engine.advance(.19), [])
-        self.assertEqual(len(self.engine.advance(.2)), 3)
+        self.assertEqual(self.engine.advance(.79), [])
+        self.assertEqual(self.engine.advance(.8)[-1][1][-4:], ['noteInterval', .2, 'noteTrigger', 1])
+        self.assertEqual(self.engine.advance(.99), [])
+        self.assertEqual(self.engine.advance(1.)[-1][1][-4:], ['noteInterval', .2, 'noteTrigger', 1])
         self.engine.states['B'].speed = 6
         with self.assertRaises(ValueError):
-            self.engine.advance(.4)
+            self.engine.advance(1.2)
 
     def test_state_and_output_isolation(self):
         b = copy.deepcopy(self.engine.states['B'])
@@ -111,6 +112,7 @@ class BlinkTests(unittest.TestCase):
             self.assertEqual(pitch[4:], [*map(hz, step['midi']), 65.41, 65.41])
             self.assertEqual(weights[:2], ['n_setn', 1000])
             self.assertEqual(strike[4:10], ['driftStep', 1, 'driftAttack', .02, 'driftFocus', int(index < 4)])
+            self.assertEqual('driftLowest' in strike, index == 2)
         self.assertEqual(self.engine.set_group('A', 2, .8), [])
         b_note = self.engine.advance(.84)
         self.assertEqual(b_note[0][1][4], hz(72))

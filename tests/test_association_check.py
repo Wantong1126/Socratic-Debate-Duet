@@ -103,8 +103,7 @@ class AssociationTests(unittest.TestCase):
     def blink(self, chunk):
         config = copy.deepcopy(self.config)
         b = config['association']['blink']
-        b.update(settle_seconds=.1, baseline_seconds=1, min_duration_seconds=.02,
-                 minimum_threshold_uv=8)
+        b.update(settle_seconds=.1, baseline_seconds=1, min_duration_seconds=.02)
         processor = AssociationProcessor(config, 250)
         processor.set_phase('blink', 'calibration_baseline', 0)
         t = np.arange(500)/250
@@ -170,7 +169,8 @@ class AssociationTests(unittest.TestCase):
         c = copy.deepcopy(self.config['association']['blink'])
         c.update(settle_seconds=0, min_duration_seconds=.1, max_duration_seconds=.2)
         p = BodyProcessor('blink', c, 250, 1000)
-        p.bounds = [3, 8]
+        p.baseline = list(np.sin(np.arange(2500)))
+        p.freeze()
         # Bypass only filtering here to exercise the event state machine.
         p.filter.process = lambda chunk: np.asarray(chunk)
         for i in range(300):
@@ -178,6 +178,25 @@ class AssociationTests(unittest.TestCase):
             p.add_sample(value, i/250, 'validation_single_1')
         self.assertEqual(len(p.events), 1)
         self.assertEqual(p.events[0]['reason'], 'duration_too_long')
+
+    def test_rolling_blink_threshold_recovers_after_electrode_gain_drifts(self):
+        c = copy.deepcopy(self.config['association']['blink'])
+        c.update(settle_seconds=.25, baseline_seconds=2., min_duration_seconds=.02)
+        p = BodyProcessor('blink', c, 250, 180000)
+        for at in np.arange(4*250)/250:
+            p.add_sample(30000+20*np.sin(2*np.pi*2*at), at, 'calibration_baseline')
+        p.freeze()
+        seed = p.bounds[1]
+        for at in 4+np.arange(16*250)/250:
+            gain = np.interp(at, [4., 10.], [20., .25])
+            dc = 30000+50*(at-4)
+            blink = 8*np.exp(-((at-15)/.06)**2)-8*np.exp(-((at-18)/.06)**2)
+            p.add_sample(dc+gain*np.sin(2*np.pi*2*at)+blink, at, 'validation_single_1')
+        valid = [event for event in p.events if event['valid']]
+        self.assertEqual(len(valid), 2)
+        np.testing.assert_allclose([event['t'] for event in valid], [15., 18.], atol=.25)
+        self.assertTrue(all(e['thresholds_uv'][1] < seed/20 and e['peak_z'] >= c['enter_mad'] for e in valid))
+        self.assertTrue(all(e['peak_uv'] < 12 for e in valid))
 
     def test_body_calibration_ignores_constant_electrode_offset(self):
         for name in ('blink', 'jaw'):

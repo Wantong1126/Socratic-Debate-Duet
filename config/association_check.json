@@ -1,5 +1,5 @@
 {
-  "version": "association-v2-short-gap-20261101",
+  "version": "association-v3-adaptive-eog",
   "order": ["alpha", "blink", "jaw"],
   "manual_seconds": 24.0,
   "preflight_seconds": 3.0,
@@ -16,7 +16,7 @@
     "notch_hz": null, "notch_q": 30.0,
     "settle_seconds": 5.0, "baseline_seconds": 10.0,
     "quality_window_seconds": 0.25, "update_hz": 20.0,
-    "enter_mad": 8.0, "exit_mad": 3.0, "minimum_threshold_uv": 12.0,
+    "enter_mad": 8.0, "exit_mad": 3.0, "adaptive_window_seconds": 6.0,
     "minimum_baseline_scale_uv": 0.01,
     "min_duration_seconds": 0.04, "max_duration_seconds": 0.6,
     "refractory_seconds": 0.7,

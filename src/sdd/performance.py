@@ -20,6 +20,7 @@ RENDER_END = 48.0
 DRIFT_STEP_SECONDS = .125
 DRIFT_SECONDS = 4*DRIFT_STEP_SECONDS
 B_NOTE_HOLD_SECONDS = 1.6
+B_ENVELOPE_DEFAULTS = dict(attack_limit_seconds=.35, release_limit_seconds=2.2, release_ratio=2.5)
 BLINK_DEFAULTS = dict(a_attack_seconds=.02, b_duration_seconds=.12, b_crossfade_seconds=.02)
 
 
@@ -78,12 +79,13 @@ def load_performance_config(path=ROOT/'config/performance.json'):
             raise ValueError('EOG settings require a duet role and enter_mad/exit_mad')
         if not 0 <= bounds['exit_mad'] < bounds['enter_mad'] < math.inf:
             raise ValueError('EOG entry multiplier must be finite and exceed the exit multiplier')
-    for name in ('note_interval_seconds', 'chord_crossfade_seconds', 'note_crossfade_seconds',
-                 'note_attack_seconds', 'note_release_seconds'):
+    for name in ('note_interval_seconds', 'chord_crossfade_seconds', 'note_crossfade_seconds'):
         if not math.isfinite(c[name]) or c[name] <= 0:
             raise ValueError('music times must be finite and positive')
-    if c['note_attack_seconds'] > 1.2 or c['note_release_seconds'] > 5:
-        raise ValueError('winter envelope exceeds the 36-voice lifetime budget')
+    envelope = c['note_envelope'] = {**B_ENVELOPE_DEFAULTS, **c.get('note_envelope', {})}
+    for name, limit in B_ENVELOPE_DEFAULTS.items():
+        if not 0 < envelope[name] <= limit:
+            raise ValueError(f'B {name} must be positive and at most {limit}')
     if not math.isfinite(c['resonance_q']) or not .7 <= c['resonance_q'] <= 2:
         raise ValueError('resonance Q must stay within 0.7..2')
     for role in ('A', 'B'):
@@ -334,6 +336,7 @@ class PerformanceEngine:
         self.drift = None
         self.last_a_chord = None
         self.last_b_note = None
+        self.last_b_interval = None
         self.silent_starts = set()
         self.b_tremble_until = -math.inf
         self.b_note_due = False
@@ -355,8 +358,12 @@ class PerformanceEngine:
         config = self.config
         message = ['s_new', 'performanceField'+role, self.node(role), 0, 0,
             'musicEnabled', 1, 'transportAlive', int(audible), 'masterEnergy', config['master_energy'],
-            'noteMode', int(role == 'B'), 'attack', 2.0 if role == 'A' else .05,
-            'noteAttack', config['note_attack_seconds'], 'noteRelease', config['note_release_seconds'],
+            'noteMode', int(role == 'B'), 'attack', 2.0 if role == 'A' else .05]
+        envelope = config.get('note_envelope')
+        if envelope is None:
+            # Archived recordings carry the fixed envelope and original command order.
+            message.extend(['noteAttack', config['note_attack_seconds'], 'noteRelease', config['note_release_seconds']])
+        message.extend([
             'cutoffHz', config['roles'][role]['cutoff_hz'],
             'resonanceQ', config['resonance_q'],
             'chordAttack', config['roles']['A']['attack_seconds'],
@@ -364,7 +371,14 @@ class PerformanceEngine:
             'voicingCrossfade', config['chord_crossfade_seconds'] if role == 'A' else config['note_crossfade_seconds'],
             'outputTrim', config['roles'][role].get('output_trim', config['output_trim']),
             'reverbMix', config['roles'][role]['reverb_mix'],
-            'reverbTime', config['roles'][role]['reverb_seconds']]
+            'reverbTime', config['roles'][role]['reverb_seconds']])
+        if envelope is not None:
+            message.extend(['liminalMix', 1])
+            if role == 'B':
+                message.extend(['noteAttack', envelope['attack_limit_seconds'],
+                                'noteRelease', envelope['release_limit_seconds'],
+                                'noteReleaseRatio', envelope['release_ratio'],
+                                'trembleDuration', config['blink']['b_duration_seconds']])
         if 'role_peak_limit' in config:
             message.extend(['rolePeakLimit', config['role_peak_limit']])
         if role == 'B' and config['roles']['B'].get('release_on_next_note'):
@@ -390,11 +404,12 @@ class PerformanceEngine:
             return []
         if role == 'B':
             self.last_b_note = (at, notes[0], state.group)
+            self.last_b_interval = 1/state.speed
         else:
             self.last_a_chord = (state.group, tuple(notes))
         return self.write_voicing(role, notes, at)
 
-    def write_voicing(self, role, notes, at, *, drift_focus=None):
+    def write_voicing(self, role, notes, at, *, drift_focus=None, drift_lowest=False):
         state, node = self.states[role], self.node(role)
         state.bank = 1-state.bank
         suffix = 'A' if state.bank == 0 else 'B'
@@ -402,6 +417,10 @@ class PerformanceEngine:
         if drift_focus is not None:
             step = ['driftStep', 1, 'driftAttack', self.config['blink']['a_attack_seconds'],
                     'driftFocus', int(drift_focus)]
+            if drift_lowest and 'note_envelope' in self.config:
+                step += ['driftLowest', 1]
+        if role == 'B' and 'note_envelope' in self.config:
+            step += ['noteInterval', self.last_b_interval]
         if role == 'A' and role in self.silent_starts:
             step += ['chordEnabled', 1]
             self.silent_starts.remove(role)
@@ -531,7 +550,8 @@ class PerformanceEngine:
         for index, notes in enumerate(route):
             step_at = at+index*DRIFT_STEP_SECONDS
             event['steps'].append(dict(at=step_at, midi=notes))
-            messages += self.write_voicing('A', notes, step_at, drift_focus=index < len(route)-1)
+            messages += self.write_voicing('A', notes, step_at, drift_focus=index < len(route)-1,
+                                           drift_lowest=index == 2)
         return messages
 
     def start_tremble(self, event, at):
@@ -539,7 +559,10 @@ class PerformanceEngine:
             event['reason'] = 'waiting_for_b_note'
             return []
         note_at, pitch, group = self.last_b_note
-        if not max(self.performance_since, note_at) <= at < note_at+B_NOTE_HOLD_SECONDS:
+        hold = B_NOTE_HOLD_SECONDS
+        if 'note_envelope' in self.config:
+            hold = min(hold, self.last_b_interval)
+        if not max(self.performance_since, note_at) <= at < note_at+hold:
             event['reason'] = 'no_current_b_note'
             return []
         chord = self.config['groups_B'][group]

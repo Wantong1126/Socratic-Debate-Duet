@@ -102,8 +102,7 @@
   "note_interval_seconds": 1.4,
   "chord_crossfade_seconds": 2.5,
   "note_crossfade_seconds": 0.04,
-  "note_attack_seconds": 0.8,
-  "note_release_seconds": 5,
+  "note_envelope": {"attack_limit_seconds": 0.35, "release_limit_seconds": 2.2, "release_ratio": 2.5},
   "blink": {
     "a_attack_seconds": 0.02,
     "b_duration_seconds": 0.12,

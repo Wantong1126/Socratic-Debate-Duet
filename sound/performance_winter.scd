@@ -1,9 +1,19 @@
 ~winterPartials = Array.fill(6, { |index| (index+1) ** -1.65 });
 
-~winterTone = { |frequency, partials|
+~winterDetune = { |seed, enabled|
+    Array.fill(6, { |i|
+        var key = (seed*73) + (i*137);
+        var rate = 0.045 + ((key % 37) * 0.003);
+        var phase = ((key % 101) / 101) * 2pi;
+        var depth = if(i == 0) { 0 } { 3 + (key % 5) };
+        2 ** (SinOsc.kr(rate, phase, depth * enabled) / 1200)
+    })
+};
+
+~winterTone = { |frequency, partials, detune|
     var f = frequency.clip(40,1400);
     Mix(Array.fill(6, { |i|
-        var partial = f*(i+1);
+        var partial = f*(i+1)*detune[i];
         SinOsc.ar(partial.min(20000), 0, partials[i] * (partial < 20000))
     }))
 };
@@ -18,14 +28,16 @@
     var isB = role == \B, capacity = if(role == \B) { 36 } { 6 };
     var driftEnabled = blinkEnabled and: { isB.not };
     SynthDef(name, { |out=0, gate=1, transportAlive=1, outputTrim=0.42,
-        reverbMix=0.4, reverbTime=9, noteAttack=0.8, noteRelease=5,
+        reverbMix=0.4, reverbTime=9,
         cutoffHz=1800, resonanceQ=1.1, chordAttack=2.5, chordRelease=6,
         associationBrightness=0, chordEnabled=1, sensorMuted=0, rolePeakLimit=0.7|
         var bank, frequencies, trigger, counter, voices, dry, feedback, echo, effectSend, wet, signal;
         var groups, shade, alive, brightness, basePartials, brightPartials, partialWeights, cutoffGain;
         var weights, tremble, neighborFrequency, trembleDuration, trembleFade;
         var driftStep, driftAttack, dryEpoch, ambienceLevel, releaseOnNextNote, previewHarmonicTilt;
-        var continuous, woodwind, breath;
+        var continuous, woodwind, breath, liminalMix, noteInterval, noteAttack, noteRelease;
+        var noteReleaseRatio, driftLowest, liftSend, separated;
+        liminalMix = NamedControl.ir(\liminalMix, 0);
         bank = NamedControl.kr(\voicingBank, 0);
         frequencies = Select.kr(bank, [
             NamedControl.kr(\voiceFrequenciesA, 65.41!6),
@@ -35,7 +47,13 @@
             Select.kr(bank, [NamedControl.kr(\voiceWeightsA, [1,1,1,1,0,0]),
                 NamedControl.kr(\voiceWeightsB, [1,1,1,1,0,0])])
         } { 1!6 };
-        if(isB) { releaseOnNextNote = NamedControl.kr(\releaseOnNextNote, 0) };
+        if(isB) {
+            releaseOnNextNote = NamedControl.kr(\releaseOnNextNote, 0);
+            noteInterval = NamedControl.kr(\noteInterval, 0);
+            noteAttack = NamedControl.kr(\noteAttack, 0.35);
+            noteRelease = NamedControl.kr(\noteRelease, 2.2);
+            noteReleaseRatio = NamedControl.ir(\noteReleaseRatio, 2.5);
+        };
         if(blinkEnabled and: { isB }) {
             tremble = NamedControl.tr(\trembleTrigger, 0);
             neighborFrequency = NamedControl.kr(\trembleFrequency, 440);
@@ -68,6 +86,7 @@
         } * gate;
         if(driftEnabled) {
             driftStep = NamedControl.tr(\driftStep, 0) * gate;
+            driftLowest = NamedControl.tr(\driftLowest, 0) * driftStep;
             driftAttack = NamedControl.kr(\driftAttack, 0.02);
             trigger = trigger.max(driftStep);
             dryEpoch = PulseCount.kr(driftStep);
@@ -76,7 +95,8 @@
         counter = (PulseCount.kr(trigger)-1) % capacity;
         voices = Array.fill(capacity, { |slot|
             var hit, pitches, env, filterEnv, tone, holdGate, gains, count;
-            var voiceAttack = if(isB) { noteAttack } { chordAttack }, directGain = 1;
+            var voiceAttack = chordAttack, voiceDecay = 2, voiceRelease = chordRelease, directGain = 1;
+            var interval, adaptive, detunes, lowPoint = 0, panned;
             hit = trigger * ((counter-slot).abs < 0.5);
             pitches = Latch.kr(frequencies, hit);
             if(driftEnabled) {
@@ -84,32 +104,48 @@
                 var voiceEpoch = Latch.kr(dryEpoch, hit);
                 directGain = Ramp.kr((voiceEpoch-dryEpoch).abs < 0.5, 0.008);
                 voiceAttack = Latch.kr(Select.kr(driftStep, [chordAttack, driftAttack]), hit);
+                lowPoint = Latch.kr(driftLowest, hit) * directGain;
             };
             holdGate = if(isB) {
-                Trig1.kr(hit, 1.6) * Select.kr(releaseOnNextNote, [1, (counter-slot).abs < 0.5])
+                var isCurrent = (counter-slot).abs < 0.5;
+                interval = Latch.kr(noteInterval, hit);
+                adaptive = interval > 0;
+                voiceAttack = Latch.kr(Select.kr(adaptive, [noteAttack, (interval*0.3).min(noteAttack)]), hit);
+                voiceDecay = Select.kr(adaptive, [1, (interval*0.6).min(1)]);
+                voiceRelease = Latch.kr(Select.kr(adaptive, [noteRelease, (interval*noteReleaseRatio).min(noteRelease)]), hit);
+                // Give a last-moment tremble time to return. Normally the next note releases this slot first.
+                Select.kr(adaptive, [
+                    Trig1.kr(hit, 1.6) * Select.kr(releaseOnNextNote, [1, isCurrent]),
+                    Trig1.kr(hit, interval.min(1.6) + if(blinkEnabled) { trembleDuration } { 0 }) * isCurrent * gate
+                ])
             } { ((counter-slot).abs < 0.5) * gate };
             env = EnvGen.kr(Env.adsr(
-                voiceAttack,
-                if(isB) { 1 } { 2 },
+                voiceAttack, voiceDecay,
                 if(isB) { 0.85 } { 0.9 },
-                if(isB) { noteRelease } { chordRelease }, curve: \sine), holdGate);
+                voiceRelease, curve: \sine), holdGate);
             filterEnv = EnvGen.kr(Env([0,1,0.3], [1.2,2.5], \sine), hit);
             count = if(isB) { 1 } { if(blinkEnabled) { 6 } { 4 } };
+            detunes = Array.fill(count, { |n| ~winterDetune.value((slot*6)+n, liminalMix) });
             gains = if(driftEnabled) { Latch.kr(weights, hit) } { weights };
             tone = Mix(Array.fill(count, { |n|
-                ~winterTone.value(pitches[n], partialWeights) * gains[n] / if(isB) { 1 } { 2 }
+                ~winterTone.value(pitches[n], partialWeights, detunes[n]) * gains[n] / if(isB) { 1 } { 2 }
             }));
             if(blinkEnabled and: { isB }) {
                 // Crossfade only the slot that holds the newest note at the blink.
                 var event = tremble * ((counter-slot).abs < 0.5) * gate;
-                var neighbor = ~winterTone.value(Latch.kr(neighborFrequency, event), partialWeights);
+                var neighbor = ~winterTone.value(Latch.kr(neighborFrequency, event), partialWeights, detunes[0]);
                 var mix = EnvGen.ar(Env([0,1,1,0], [trembleFade, trembleDuration-(2*trembleFade), trembleFade], \lin), event);
                 tone = (tone * (1-mix)) + (neighbor * mix);
             };
             tone = ~winterFilter.value(tone, filterEnv, cutoffHz, resonanceQ, cutoffGain);
-            Pan2.ar(tone * env * directGain, if(isB) { 0.08 } { (slot%3-1)*0.25 })
+            panned = Pan2.ar(tone * env * directGain, if(isB) { 0.08 } { (slot%3-1)*0.25 });
+            if(driftEnabled) { panned ++ (panned * lowPoint) } { panned }
         });
         dry = Mix(voices) * if(isB) { 0.009 } { 0.018 };
+        if(driftEnabled) {
+            liftSend = dry.copyRange(2,3);
+            dry = dry.copyRange(0,1) + (liftSend * 0.07);
+        };
         if(isB) {
             // A repeatable air sound follows the phrase and falls silent between notes.
             breath = BPF.ar(Hasher.ar(Phasor.ar(0, 1, 0, 1048576)), 1900 + (brightness * 650), 0.75);
@@ -120,6 +156,7 @@
         echo = LPF.ar(HPF.ar(echo, 180), 2600);
         LocalOut.ar(echo);
         effectSend = dry + (echo * 0.32);
+        if(driftEnabled) { effectSend = effectSend + (liftSend * 0.18) };
         wet = GVerb.ar(effectSend.sum*0.5, 60, reverbTime, 0.65, 0.5,
             30, 0, 0.12, 0.65, 80);
         wet = LPF.ar(HPF.ar(wet, 150), 3500);
@@ -129,6 +166,10 @@
             wet = wet * ambienceLevel;
         } { dry = effectSend };
         signal = XFade2.ar(dry, wet, reverbMix*2-1);
+        separated = if(isB) {
+            BPeakEQ.ar(HPF.ar(signal, 250), 510, 1.15, -2.5)
+        } { BPeakEQ.ar(signal, 650, 1.2, -2.5) };
+        signal = Select.ar(liminalMix, [signal, separated]);
         alive = LagUD.kr(transportAlive, 0.15, 0.5);
         Out.ar(out, Limiter.ar(LeakDC.ar(signal) * outputTrim * alive * LagUD.kr(1-sensorMuted, 0.15, 0.5), rolePeakLimit));
     });
