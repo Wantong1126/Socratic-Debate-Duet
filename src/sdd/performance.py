@@ -22,6 +22,13 @@ DRIFT_SECONDS = 4*DRIFT_STEP_SECONDS
 B_NOTE_HOLD_SECONDS = 1.6
 B_ENVELOPE_DEFAULTS = dict(attack_limit_seconds=.35, release_limit_seconds=2.2, release_ratio=2.5)
 BLINK_DEFAULTS = dict(a_attack_seconds=.02, b_duration_seconds=.12, b_crossfade_seconds=.02)
+ROLE_PATCH_CONTROLS = {
+    'slot_gain': ('chordSlotGain', 0., 1.),
+    'eq_rq': ('chordEqRq', .1, 3.),
+    'eq_db': ('chordEqDb', -12., 0.),
+    'delay_highpass_hz': ('delayHighpassHz', 40., 1000.),
+    'reverb_highpass_hz': ('reverbHighpassHz', 40., 1000.),
+}
 
 
 def lower_chord_tone(note, chord):
@@ -99,6 +106,19 @@ def load_performance_config(path=ROOT/'config/performance.json'):
         trim = c['roles'][role].get('output_trim', c['output_trim'])
         if not math.isfinite(trim) or trim < 0:
             raise ValueError('role output trim must be finite and nonnegative')
+        delay_mix = c['roles'][role].get('delay_mix', 1)
+        if not math.isfinite(delay_mix) or not 0 <= delay_mix <= 1:
+            raise ValueError('role delay mix must be within 0..1')
+        role_q = c['roles'][role].get('resonance_q', c['resonance_q'])
+        if not math.isfinite(role_q) or not .7 <= role_q <= 2:
+            raise ValueError('role resonance Q must stay within 0.7..2')
+        for key, (_, low, high) in ROLE_PATCH_CONTROLS.items():
+            if key in c['roles'][role]:
+                value = c['roles'][role][key]
+                if not isinstance(value, Real) or isinstance(value, bool) or not math.isfinite(value) or not low <= value <= high:
+                    raise ValueError(f'role {key} must be within {low}..{high}')
+        if type(c['roles'][role].get('normalize_chord', False)) is not bool:
+            raise ValueError('normalize_chord must be a boolean')
     if 'role_peak_limit' in c and not 0 < c['role_peak_limit'] <= .5:
         raise ValueError('role peak limit must leave room for both parts')
     if type(c['roles']['B'].get('release_on_next_note', False)) is not bool:
@@ -370,13 +390,20 @@ class PerformanceEngine:
             message.extend(['noteAttack', config['note_attack_seconds'], 'noteRelease', config['note_release_seconds']])
         message.extend([
             'cutoffHz', config['roles'][role]['cutoff_hz'],
-            'resonanceQ', config['resonance_q'],
+            'resonanceQ', config['roles'][role].get('resonance_q', config['resonance_q']),
             'chordAttack', config['roles']['A']['attack_seconds'],
             'chordRelease', config['roles']['A']['release_seconds'],
             'voicingCrossfade', config['chord_crossfade_seconds'] if role == 'A' else config['note_crossfade_seconds'],
             'outputTrim', config['roles'][role].get('output_trim', config['output_trim']),
             'reverbMix', config['roles'][role]['reverb_mix'],
             'reverbTime', config['roles'][role]['reverb_seconds']])
+        if 'delay_mix' in config['roles'][role]:
+            message.extend(['delayMix', config['roles'][role]['delay_mix']])
+        for key, (control, _, _) in ROLE_PATCH_CONTROLS.items():
+            if key in config['roles'][role]:
+                message.extend([control, config['roles'][role][key]])
+        if 'normalize_chord' in config['roles'][role]:
+            message.extend(['normalizeChord', int(config['roles'][role]['normalize_chord'])])
         if envelope is not None:
             message.extend(['liminalMix', 1])
             if role == 'B':
@@ -448,6 +475,9 @@ class PerformanceEngine:
                 return []
             messages += self.advance_blinks(at)
         if state.group == group:
+            # A selection was received, but its sustained chord keeps sounding.
+            # No bank write means no amplitude or filter-envelope retrigger;
+            # brightness updates remain independent of this selection guard.
             return messages
         state.group = group
         state.note_position = 0

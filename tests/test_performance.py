@@ -40,6 +40,46 @@ class PerformanceTests(unittest.TestCase):
         self.assertEqual(self.engine.states['B'].features, {})
         self.assertEqual(self.engine.states['B'].pending_target, {})
 
+    def test_a_delay_control_is_independent_of_reverb_and_output(self):
+        config = load_performance_config(Path(__file__).resolve().parents[1]/'config/first_live.json')
+        message = PerformanceEngine(config).start_voice('A', 0)[1]
+        controls = dict(zip(message[5::2], message[6::2]))
+        self.assertEqual(controls['delayMix'], 0)
+        self.assertEqual(controls['reverbMix'], .19)
+        self.assertEqual(controls['reverbTime'], 3.5)
+        self.assertEqual(controls['chordRelease'], 2.2)
+        self.assertEqual(controls['cutoffHz'], 2200)
+        self.assertEqual(controls['resonanceQ'], .9)
+        self.assertEqual(controls['chordSlotGain'], .8)
+        self.assertEqual(controls['normalizeChord'], 1)
+        self.assertEqual(controls['chordEqRq'], 1.8)
+        self.assertEqual(controls['chordEqDb'], -4)
+        self.assertEqual(controls['delayHighpassHz'], 220)
+        self.assertEqual(controls['reverbHighpassHz'], 240)
+        self.assertEqual(controls['voicingCrossfade'], 1.3)
+        self.assertEqual(controls['chordAttack'], 2)
+        self.assertEqual(controls['outputTrim'], 6.7)
+        self.assertEqual(controls['rolePeakLimit'], .42)
+        b = PerformanceEngine(config).start_voice('B', 0)[1]
+        self.assertNotIn('delayMix', b)
+        self.assertNotIn('normalizeChord', b)
+        b_controls = dict(zip(b[5::2], b[6::2]))
+        self.assertEqual(b_controls['resonanceQ'], 1.1)
+
+    def test_rejects_invalid_role_patch_controls(self):
+        import tempfile
+
+        for key, value in (('slot_gain', 1.1), ('eq_rq', 0), ('eq_db', 1),
+                           ('delay_highpass_hz', float('nan')), ('reverb_highpass_hz', 0),
+                           ('resonance_q', .2), ('normalize_chord', 1)):
+            config = copy.deepcopy(self.config)
+            config['roles']['A'][key] = value
+            with self.subTest(key=key), tempfile.TemporaryDirectory() as directory:
+                path = Path(directory)/'invalid.json'
+                path.write_text(json.dumps(config), encoding='utf-8')
+                with self.assertRaises(ValueError):
+                    load_performance_config(path)
+
     def test_b_order_and_group_change_on_next_note(self):
         expected = self.config['groups_B'][0]
         for i, note in enumerate(expected):
@@ -501,6 +541,29 @@ class EnergySelectionTests(unittest.TestCase):
         self.assertEqual(engine.advance(2.7), [])
         self.assertAlmostEqual(engine.advance(2.8)[0][1][4], hz(self.config['groups_B'][4][0]))
         self.assertIsNone(engine.states['A'].group)
+
+    def test_a_same_selection_records_decision_without_retrigger_and_accepts_brightness(self):
+        config = load_performance_config(Path(__file__).resolve().parents[1]/'config/first_live.json')
+        engine = PerformanceEngine(config, selection_seed=8)
+        only_c4 = [False, False, False, True, False, False]
+        first, _ = engine.select_group('A', energy=[0]*6, valid=only_c4, at=0)
+        self.assertEqual(len(first), 3)
+        bank, chord = engine.states['A'].bank, engine.last_a_chord
+        for at in (2., 4., 8.):
+            messages, event = engine.select_group('A', energy=[0]*6, valid=only_c4, at=at)
+            self.assertEqual((event['previous_channel'], event['selected_channel']), (4, 4))
+            self.assertEqual(messages, [])
+            self.assertEqual((engine.states['A'].bank, engine.last_a_chord), (bank, chord))
+        self.assertEqual(engine.set_brightness('A', 1., 8.1),
+                         [[8.1, ['n_set', 1000, 'alphaBrightness', 1.]]])
+        # Each drift step is deliberately retriggered; returning to the same
+        # pending group needs no sixth strike after the restored fifth step.
+        engine.set_performance(True, 8.2)
+        drift = engine.accept_blink('A', dict(event_id='eye', onset_t=8.3, t=8.4, valid=True), 8.4)
+        self.assertEqual(sum('driftStep' in msg for _, msg in drift), 5)
+        self.assertEqual(engine.set_group('A', 3, 8.5), [])
+        self.assertEqual(engine.advance_blinks(9.), [])
+        self.assertEqual(engine.last_a_chord, chord)
 
     def test_comparison_keeps_timing_and_every_non_voicing_control_fixed(self):
         trace = selection_replay(self.config, 'duet', self.fixture)

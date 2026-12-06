@@ -45,7 +45,7 @@
     var driftEnabled = blinkEnabled and: { isB.not };
     var sampledB = isB and: { source == \bowedVibraphone };
     SynthDef(name, { |out=0, gate=1, transportAlive=1, outputTrim=0.42,
-        reverbMix=0.4, reverbTime=9,
+        reverbMix=0.4, reverbTime=9, delayMix=1,
         cutoffHz=1800, resonanceQ=1.1, chordAttack=2.5, chordRelease=6,
         associationBrightness=0, chordEnabled=1, sensorMuted=0, rolePeakLimit=0.7|
         var bank, frequencies, trigger, counter, voices, dry, feedback, echo, effectSend, wet, signal;
@@ -54,6 +54,8 @@
         var driftStep, driftAttack, dryEpoch, ambienceLevel, releaseOnNextNote, previewHarmonicTilt;
         var continuous, woodwind, breath, liminalMix, noteInterval, noteAttack, noteRelease;
         var noteReleaseRatio, driftLowest, liftSend, separated, makeTone;
+        var onsetCount, voicingCrossfade, chordSlotGain, normalizeChord;
+        var delayHighpassHz, reverbHighpassHz;
         liminalMix = NamedControl.ir(\liminalMix, 0);
         bank = NamedControl.kr(\voicingBank, 0);
         frequencies = Select.kr(bank, [
@@ -116,20 +118,35 @@
             dryEpoch = PulseCount.kr(driftStep);
             ambienceLevel = Ramp.kr(1 - (0.7 * NamedControl.kr(\driftFocus, 0)), 0.025);
         };
-        counter = (PulseCount.kr(trigger)-1) % capacity;
+        onsetCount = PulseCount.kr(trigger);
+        counter = (onsetCount-1) % capacity;
+        if(isB.not) {
+            voicingCrossfade = NamedControl.kr(\voicingCrossfade, 1.3).max(0.001);
+            chordSlotGain = NamedControl.kr(\chordSlotGain, 1).clip(0,1);
+            normalizeChord = NamedControl.ir(\normalizeChord, 0);
+        };
         voices = Array.fill(capacity, { |slot|
             var hit, pitches, env, filterEnv, tone, holdGate, gains, count;
             var voiceAttack = chordAttack, voiceDecay = 2, voiceRelease = chordRelease, directGain = 1;
-            var interval, adaptive, detunes, lowPoint = 0, panned;
+            var interval, adaptive, detunes, lowPoint = 0, panned, slotGain = 1;
             hit = trigger * ((counter-slot).abs < 0.5);
             pitches = Latch.kr(frequencies, hit);
+            if(isB.not) {
+                // One envelope does the entire handoff. EnvGen releases from
+                // its current level, including an interrupted attack/decay.
+                voiceAttack = Select.kr(onsetCount > 1, [chordAttack, voicingCrossfade]);
+                voiceRelease = Select.kr(gate > 0, [chordRelease, voicingCrossfade]);
+            };
             if(driftEnabled) {
-                // Earlier pitches leave the direct mix; the shared delay and reverb keep ringing.
+                // Drift still has five deliberate strikes and its own short
+                // direct handoff; the shared ambience keeps ringing.
                 var voiceEpoch = Latch.kr(dryEpoch, hit);
                 directGain = Ramp.kr((voiceEpoch-dryEpoch).abs < 0.5, 0.008);
-                voiceAttack = Latch.kr(Select.kr(driftStep, [chordAttack, driftAttack]), hit);
+                voiceAttack = Select.kr(driftStep, [voiceAttack, driftAttack]);
+                voiceRelease = Select.kr(driftStep, [voiceRelease, chordRelease]);
                 lowPoint = Latch.kr(driftLowest, hit) * directGain;
             };
+            if(isB.not) { voiceAttack = Latch.kr(voiceAttack, hit) };
             holdGate = if(isB) {
                 var isCurrent = (counter-slot).abs < 0.5;
                 interval = Latch.kr(noteInterval, hit);
@@ -152,8 +169,14 @@
             count = if(isB) { 1 } { 6 };
             detunes = Array.fill(count, { |n| ~winterDetune.value((slot*6)+n, liminalMix) });
             gains = if(isB.not) { Latch.kr(weights, hit) } { weights };
+            if(isB.not) {
+                // Scale before filtering/FX. Six-note chords no longer gain
+                // extra power over four-note chords just from their size.
+                slotGain = chordSlotGain * Select.kr(normalizeChord,
+                    [1, 2 / gains.squared.sum.max(1).sqrt]);
+            };
             tone = Mix(Array.fill(count, { |n|
-                makeTone.value(pitches[n], detunes[n]) * gains[n] / if(isB) { 1 } { 2 }
+                makeTone.value(pitches[n], detunes[n]) * gains[n] * slotGain / if(isB) { 1 } { 2 }
             }));
             if(blinkEnabled and: { isB }) {
                 // Crossfade only the slot that holds the newest note at the blink.
@@ -178,13 +201,17 @@
         };
         feedback = LocalIn.ar(2);
         echo = DelayC.ar(dry + (feedback * 0.35), 0.7, [0.45,0.65]);
-        echo = LPF.ar(HPF.ar(echo, 180), 2600);
+        // This single gain removes delay from both the direct and GVerb paths,
+        // and from feedback. The original chord still feeds GVerb below.
+        delayHighpassHz = NamedControl.kr(\delayHighpassHz, 180).clip(40,1000);
+        echo = LPF.ar(HPF.ar(echo, delayHighpassHz), 2600) * delayMix.clip(0,1);
         LocalOut.ar(echo);
         effectSend = dry + (echo * 0.32);
         if(driftEnabled) { effectSend = effectSend + (liftSend * 0.18) };
         wet = GVerb.ar(effectSend.sum*0.5, 60, reverbTime, 0.65, 0.5,
             30, 0, 0.12, 0.65, 80);
-        wet = LPF.ar(HPF.ar(wet, 150), 3500);
+        reverbHighpassHz = NamedControl.kr(\reverbHighpassHz, 150).clip(40,1000);
+        wet = LPF.ar(HPF.ar(wet, reverbHighpassHz), 3500);
         if(driftEnabled) {
             // Keep the effects fed; turn down only their audible return during the gesture.
             dry = dry + (echo * 0.32 * ambienceLevel);
@@ -193,7 +220,11 @@
         signal = XFade2.ar(dry, wet, reverbMix*2-1);
         separated = if(isB) {
             BPeakEQ.ar(HPF.ar(signal, 250), 510, 1.15, -2.5)
-        } { BPeakEQ.ar(signal, 650, 1.2, -2.5) };
+        } {
+            // BPeakEQ uses reciprocal Q: a larger rq makes the cut wider.
+            BPeakEQ.ar(signal, 650, NamedControl.kr(\chordEqRq, 1.2).clip(0.1,3),
+                NamedControl.kr(\chordEqDb, -2.5).clip(-12,0))
+        };
         signal = Select.ar(liminalMix, [signal, separated]);
         alive = LagUD.kr(transportAlive, 0.15, 0.5);
         Out.ar(out, Limiter.ar(LeakDC.ar(signal) * outputTrim * alive * LagUD.kr(1-sensorMuted, 0.15, 0.5), rolePeakLimit));
