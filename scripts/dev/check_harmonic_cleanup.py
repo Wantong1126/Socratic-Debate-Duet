@@ -33,14 +33,23 @@ def spectrum(path):
 
 def meter_render(source, score, path):
     text = source.read_text(encoding='utf-8')
-    anchor = '        Out.ar(out, Limiter.ar('
-    assert text.count(anchor) == 1
-    probe = '''        Out.ar(2, dry);
+    if '~winterGround =' in text:
+        room = '        signal = ~winterRoomMix.(room[0], room[1]);'
+        output = '    Out.ar(\\out.kr(0), Limiter.ar('
+        assert text.count(room) == text.count(output) == 1
+        text = text.replace(room, '        Out.ar(2, room[0]); Out.ar(4, room[1]);\n' + room)
+        text = text.replace(output, '    Out.ar(6, level);\n' + output)
+    else:
+        # Saved pre-refactor snapshots use the original inline output stage.
+        anchor = '        Out.ar(out, Limiter.ar('
+        assert text.count(anchor) == 1
+        probe = '''        Out.ar(2, dry);
         Out.ar(4, wet);
         Out.ar(6, LeakDC.ar(signal) * outputTrim * alive * LagUD.kr(1-sensorMuted, 0.15, 0.5));
 '''
+        text = text.replace(anchor, probe+anchor)
     instrumented = path.with_suffix('.meter_source.scd')
-    instrumented.write_text(text.replace(anchor, probe+anchor), encoding='utf-8')
+    instrumented.write_text(text, encoding='utf-8')
     render(instrumented, score, path, output_channels=8)
     _, audio = wavfile.read(path)
     return {name: float(np.max(np.abs(audio[:, start:start+2])))
