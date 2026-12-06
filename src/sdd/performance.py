@@ -65,10 +65,12 @@ def load_performance_config(path=ROOT/'config/performance.json'):
         for notes in groups:
             if not 1 <= len(notes) <= 6 or len(set(notes)) != len(notes):
                 raise ValueError('groups need one to six distinct notes')
-            if any(not isinstance(n, int) or n % 12 not in (9, 0, 2, 4, 7)
+            if any(type(n) is not int
                    or not c['frequency_range_hz'][0] <= hz(n) <= c['frequency_range_hz'][1]
                    for n in notes):
-                raise ValueError('notes must be in A minor pentatonic and frequency range')
+                raise ValueError('notes must be integer MIDI pitches within frequency range')
+            if role == 'B' and any(n % 12 not in (9, 0, 2, 4, 7) for n in notes):
+                raise ValueError('B notes must be in A minor pentatonic')
     for name in ('brightness_normal', 'brightness_bright'):
         if len(c[name]) != 4 or any(not math.isfinite(v) or not 0 <= v <= 1 for v in c[name]):
             raise ValueError('four finite spectral weights required')

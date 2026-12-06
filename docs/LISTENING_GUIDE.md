@@ -5,13 +5,15 @@
 首演机上，受邀者 A 使用 v5.0.8 发布 `participant_B`，表演者 B 使用 v6 发布 `participant_A`。在两个 GUI 中分别启动 Data Stream 和 Networking 的原始时序 LSL。每路为八通道 µV，CH5/CH6 是 P3/P4，CH7 是垂直 EOG，CH8 是咬肌 EMG。若重新命名 GUI 的流，同步修改下面对应角色的参数。
 
 ```powershell
-Set-Location -LiteralPath 'D:\sdd-first-live'
-$py = '.\.venv\Scripts\python.exe'
+Set-Location -LiteralPath 'D:\sdd-sonification'
+$py = 'D:\sdd-first-live\.venv\Scripts\python.exe'
 $env:PYTHONUTF8 = '1'
 $env:SDD_SCLANG = 'C:\Program Files\SuperCollider-3.14.1\sclang.exe'
 $take = Join-Path $PWD "recordings/duet_$(Get-Date -Format yyyyMMdd_HHmmss)"
-& $py -m src.sdd.mapping_audition --performance --duet --mode live --stream-name-a participant_B --stream-name-b participant_A --confirm-live-hardware --acquisition-output $take
+& $py -m src.sdd.mapping_audition --performance --duet --mode live --performance-config 'D:\sdd-sonification\config\first_live.json' --stream-name-a participant_B --stream-name-b participant_A --confirm-live-hardware --acquisition-output $take
 ```
+
+2026-12-06：上述命令从更新后的 `D:\sdd-sonification` 加载代码和六通道新和弦；`D:\sdd-first-live` 仅提供已有 Python 环境，该目录中的旧配置仍是旧和弦。预演双方固定使用新映射第一组 Fmaj9，正式 A 的六通道概率竞争使用全部六组新和弦。
 
 1. **三轮睁眼 → 闭眼。** 等 A 的滤波和分析窗就绪，通常从该路开始收样后约 32 秒。引导者按空格标记第一轮睁眼，每段建议保持 15 秒再按空格。程序用 2 秒 EEG 窗检查每段数据和六通道的睁眼基线。首演的 alpha 分离判定与预演共用 P3/P4 的 1 秒功率窗，闭眼中位数须超过睁眼中位数的 1.10 倍。
 2. **Alpha 预演。** 首演默认使用 `config/first_live.json`。先用较低的播放音量试听，再调到合适的响度。两人轮流用同一个固定低和弦，方便听出声音从闷到透亮的过程。明暗跟着当前这位后脑两路信号的强弱走，睁眼时也可能变亮。空格结束预演并开始身体校准。

@@ -57,6 +57,6 @@ instructions and technical facts are in LISTENING_GUIDE.md and TECHNICAL_NOTES.m
 
 现有 `mapping_audition` 入口通过 `--performance --mode manual` 调用 `performance.py`。`PerformanceEngine` 为 A/B 维护独立 `ParticipantState`，输出标准 scsynth 控制消息；实时 `Score.play` 和 NRT `Score.recordNRT` 使用同一组消息与 SynthDef 工厂，没有独立演示合成器。该固定控制诊断还没有接入双流采集，原有单人架构章节仍描述旧模式。
 
-`config/performance.json` 列出 A/B 各六组五声音阶 MIDI、频谱端点、包络与固定诊断速度。两个参与者对应两个 Synth；每个 Synth 内部 A/B bank 仅供换音交叉淡化，不能视作参与者。A 普通换弦不重启持续生命包络；B 使用独立短起落包络与主机逐音时钟。现有 harmonic-field 核心仅在 `performanceBandlimited` preset 下启用逐泛音带宽保护和逐音包络，旧录音路径保留。频谱变化与后级增益分开；没有自主 LFO 或 jaw→colour/amplitude 映射。
+`config/performance.json` 与现场默认的 `config/first_live.json` 列出 A/B 各六组 MIDI、频谱端点、包络与速度。A 按 F3/F4/C3/C4/P3/P4 使用作者指定的四至六音浮动和弦，B 保留 A 小调五声音阶；映射与八度见需求基准 MUS-01。两个参与者对应两个 Synth；每个 Synth 内部 A/B bank 仅供换音交叉淡化，不能视作参与者。A 的所有播放模式均传递六个音高槽及对应音量掩码，按每次和弦起音锁定，避免遗漏延伸音或改变旧和弦的尾音。A 普通换弦不重启持续生命包络；B 使用独立短起落包络与主机逐音时钟。现有 harmonic-field 核心仅在 `performanceBandlimited` preset 下启用逐泛音带宽保护和逐音包络，旧录音路径保留。频谱变化与后级增益分开；没有自主 LFO 或 jaw→colour/amplitude 映射。
 
 实现顺序与边界以 [实施清单](IMPLEMENTATION_PLAN.md) 为准；声音、验证与试听命令见 [F1 验收](F1_ACCEPTANCE.md)。

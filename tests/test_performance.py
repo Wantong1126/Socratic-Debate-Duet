@@ -136,7 +136,8 @@ class BlinkTests(unittest.TestCase):
 
     def test_exact_guide_route_and_pitch_classes_for_every_chord(self):
         self.assertEqual(drift_route(self.config['groups_A'][0]), [
-            [45,52,55,60], [43,45,48,52], [40,43,45,48], [43,45,48,52], [45,52,55,60]])
+            [41,45,48,52,55], [40,41,43,45,48], [36,40,41,43,45],
+            [40,41,43,45,48], [41,45,48,52,55]])
         doubled = [45, 52, 57, 60]
         for chord in [*self.config['groups_A'], doubled]:
             with self.subTest(chord=chord):
@@ -147,6 +148,8 @@ class BlinkTests(unittest.TestCase):
                 self.assertGreater(min(route[1]), min(route[2]))
                 for step in route:
                     self.assertEqual(Counter(n % 12 for n in step), Counter(n % 12 for n in chord))
+                    self.assertTrue(all(self.config['frequency_range_hz'][0] <= hz(n)
+                                        <= self.config['frequency_range_hz'][1] for n in step))
 
     def test_a_queues_latest_target_and_b_keeps_playing(self):
         self.engine.emit_voicing('A', .02)
@@ -158,7 +161,7 @@ class BlinkTests(unittest.TestCase):
         for index, step in enumerate(event['steps']):
             pitch, weights, strike = [msg for at, msg in score if at == step['at']]
             self.assertEqual(pitch[:2], ['n_setn', 1000])
-            self.assertEqual(pitch[4:], [*map(hz, step['midi']), 65.41, 65.41])
+            self.assertEqual(pitch[4:], [*map(hz, step['midi']), *([65.41]*(6-len(step['midi'])))])
             self.assertEqual(weights[:2], ['n_setn', 1000])
             self.assertEqual(strike[4:10], ['driftStep', 1, 'driftAttack', .02, 'driftFocus', int(index < 4)])
             self.assertEqual('driftLowest' in strike, index == 2)
@@ -407,6 +410,32 @@ class EnergySelectionTests(unittest.TestCase):
         path = Path(__file__).resolve().parents[1] / 'config/performance_selection_fixture.json'
         self.fixture = json.loads(path.read_text(encoding='utf-8'))
 
+    def test_each_a_channel_selects_and_sends_its_complete_floating_chord(self):
+        from src.sdd.duet_acquisition import ROLES
+
+        expected = {
+            'F3': ('Fmaj9', [41, 45, 48, 52, 55]),
+            'F4': ('F#m11', [42, 45, 49, 52, 56, 59]),
+            'C3': ('Cm(add9)', [48, 51, 55, 62]),
+            'C4': ('Csus2/G', [43, 48, 50, 55]),
+            'P3': ('Cmaj7(#11)', [48, 52, 55, 59, 66]),
+            'P4': ('A7sus4(add13)', [45, 50, 55, 64, 66]),
+        }
+        root = Path(__file__).resolve().parents[1]
+        for profile in ('performance.json', 'first_live.json'):
+            config = load_performance_config(root/'config'/profile)
+            engine = PerformanceEngine(config, selection_seed=8)
+            for index, channel in enumerate(ROLES[:6]):
+                with self.subTest(profile=profile, channel=channel):
+                    name, notes = expected[channel]
+                    self.assertEqual(config['group_names_A'][index], name)
+                    messages, decision = engine.select_group('A', energy=[0.]*6,
+                        valid=[i == index for i in range(6)], at=index)
+                    self.assertEqual(decision['selected_channel'], index+1)
+                    self.assertEqual(engine.voicing('A'), notes)
+                    self.assertEqual(messages[0][1][4:], [*map(hz, notes), *([65.41]*(6-len(notes)))])
+                    self.assertEqual(messages[1][1][4:], [*([1.]*len(notes)), *([0.]*(6-len(notes)))])
+
     def test_mask_excludes_invalid_high_values_and_keeps_valid_zero(self):
         energy = [1, .9, 1e308, None, None, 0]
         valid = [True, True, False, False, False, False]
@@ -473,7 +502,7 @@ class EnergySelectionTests(unittest.TestCase):
         self.assertAlmostEqual(engine.advance(2.8)[0][1][4], hz(self.config['groups_B'][4][0]))
         self.assertIsNone(engine.states['A'].group)
 
-    def test_comparison_keeps_timing_and_every_non_pitch_control_fixed(self):
+    def test_comparison_keeps_timing_and_every_non_voicing_control_fixed(self):
         trace = selection_replay(self.config, 'duet', self.fixture)
         self.assertEqual(trace, selection_replay(self.config, 'duet', self.fixture))
         self.assertEqual(trace['seed'], 8)
@@ -487,8 +516,9 @@ class EnergySelectionTests(unittest.TestCase):
             self.assertEqual(before_t, after_t)
             if before_message != after_message:
                 self.assertEqual(before_message[:4], after_message[:4])
-                self.assertTrue(after_message[2].startswith('voiceFrequencies'))
-                changed.append((after_t, after_message[1]))
+                self.assertTrue(after_message[2].startswith(('voiceFrequencies', 'voiceWeights')))
+                if after_message[2].startswith('voiceFrequencies'):
+                    changed.append((after_t, after_message[1]))
         self.assertEqual(changed[:2], [(4.04, 1000), (12.64, 1001)])
 
     def test_replay_routes_no_voicing_until_a_valid_group_exists(self):

@@ -60,7 +60,7 @@
             NamedControl.kr(\voiceFrequenciesA, 65.41!6),
             NamedControl.kr(\voiceFrequenciesB, 65.41!6)
         ]);
-        weights = if(driftEnabled) {
+        weights = if(isB.not) {
             Select.kr(bank, [NamedControl.kr(\voiceWeightsA, [1,1,1,1,0,0]),
                 NamedControl.kr(\voiceWeightsB, [1,1,1,1,0,0])])
         } { 1!6 };
@@ -148,9 +148,10 @@
                 if(isB) { 0.85 } { 0.9 },
                 voiceRelease, curve: \sine), holdGate);
             filterEnv = EnvGen.kr(Env([0,1,0.3], [1.2,2.5], \sine), hit);
-            count = if(isB) { 1 } { if(blinkEnabled) { 6 } { 4 } };
+            // A's channel chords have four to six notes in every playback mode.
+            count = if(isB) { 1 } { 6 };
             detunes = Array.fill(count, { |n| ~winterDetune.value((slot*6)+n, liminalMix) });
-            gains = if(driftEnabled) { Latch.kr(weights, hit) } { weights };
+            gains = if(isB.not) { Latch.kr(weights, hit) } { weights };
             tone = Mix(Array.fill(count, { |n|
                 makeTone.value(pitches[n], detunes[n]) * gains[n] / if(isB) { 1 } { 2 }
             }));
