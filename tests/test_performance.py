@@ -12,9 +12,18 @@ from src.sdd.performance import (PerformanceEngine, blink_acceptance, diagnostic
 from src.sdd.music_mapping import hz
 
 
+def archived_sequential_config():
+    """Playback contract for sessions recorded before the regional score."""
+    config = load_performance_config()
+    del config['motive_arp']
+    config['groups_B'] = [[69,72,76,79], [72,76,79,81], [74,76,81,84],
+                          [76,79,81,86], [67,74,79,81], [69,76,79,84]]
+    return config
+
+
 class PerformanceTests(unittest.TestCase):
     def setUp(self):
-        self.config = load_performance_config()
+        self.config = archived_sequential_config()
         self.config['note_interval_seconds'] = .8
         self.engine = PerformanceEngine(self.config)
 
@@ -124,7 +133,7 @@ class BowedVibraphoneTests(unittest.TestCase):
         before, after = PerformanceEngine(previous), PerformanceEngine(selected)
         self.assertEqual(before.start_voice('A', 0), after.start_voice('A', 0))
         old_b, new_b = before.start_voice('B', 0)[1], after.start_voice('B', 0)[1]
-        self.assertEqual(new_b[1], 'performanceFieldBBowedVibraphone')
+        self.assertEqual(new_b[1], 'performanceFieldBBowedVibraphoneArp')
         expected = old_b.copy()
         expected[1] = new_b[1]
         del expected[expected.index('woodwind'):expected.index('woodwind')+2]
@@ -135,7 +144,7 @@ class BowedVibraphoneTests(unittest.TestCase):
 
     def test_recordings_with_the_old_sources_still_select_their_own_synth(self):
         for timbre in ('winter', 'woodwind'):
-            config = load_performance_config()
+            config = archived_sequential_config()
             config['roles']['B']['timbre'] = timbre
             message = PerformanceEngine(config).start_voice('B', 0)[1]
             self.assertEqual(message[1], 'performanceFieldB')
@@ -166,7 +175,7 @@ class BowedVibraphoneTests(unittest.TestCase):
 
 class BlinkTests(unittest.TestCase):
     def setUp(self):
-        self.config = load_performance_config()
+        self.config = archived_sequential_config()
         self.config['note_interval_seconds'] = .8
         self.engine = PerformanceEngine(self.config)
 
@@ -285,7 +294,7 @@ class BlinkTests(unittest.TestCase):
         self.assertEqual(self.engine.states['A'].group, 1)
 
     def test_acceptance_scores_use_two_groups_and_include_b_notes_during_a_drift(self):
-        scores, trace = blink_acceptance(load_performance_config())
+        scores, trace = blink_acceptance(archived_sequential_config())
         self.assertEqual(list(scores), ['A_drift', 'B_tremble', 'AB_blink'])
         for events in trace['events'].values():
             self.assertEqual({event['group'] for event in events}, {0, 3})
@@ -298,7 +307,7 @@ class BlinkTests(unittest.TestCase):
 
 class SpeedTests(unittest.TestCase):
     def run_clock(self, jaw, duration=16):
-        scheduler = PerformanceScheduler(load_performance_config())
+        scheduler = PerformanceScheduler(archived_sequential_config())
         notes = []
         for step in range(duration*100+1):
             at = step/100
@@ -328,7 +337,7 @@ class SpeedTests(unittest.TestCase):
         self.assertTrue(clock.tick(.65, 5))
 
     def test_empty_input_waits_for_initialization_and_stall_never_bursts(self):
-        scheduler = PerformanceScheduler(load_performance_config())
+        scheduler = PerformanceScheduler(archived_sequential_config())
         scheduler.update('B', [0]*6, [False]*6, 1)
         self.assertEqual(scheduler.advance(0), [])
         scheduler.update('B', [0]*6, [True]*6, 1)
@@ -349,7 +358,7 @@ class SpeedTests(unittest.TestCase):
         self.assertEqual(scheduler.engine.states['B'].speed, 1.25)
 
     def test_input_refresh_does_not_emit_select_or_reset_clock(self):
-        scheduler = PerformanceScheduler(load_performance_config())
+        scheduler = PerformanceScheduler(archived_sequential_config())
         scheduler.update('B', [0]*6, [True]*6, 0)
         scheduler.advance(0)
         for step in range(1, 8):
@@ -375,7 +384,7 @@ class PerformanceHealthTests(unittest.TestCase):
     last = [False, False, False, False, False, True]
 
     def setUp(self):
-        self.scheduler = PerformanceScheduler(load_performance_config())
+        self.scheduler = PerformanceScheduler(archived_sequential_config())
         self.engine = self.scheduler.engine
         self.start = self.scheduler.start(0)
 
@@ -525,6 +534,7 @@ class EnergySelectionTests(unittest.TestCase):
                          reference.select_group('B', at=5, **frame))
 
     def test_b_same_draw_continues_but_new_group_starts_on_the_next_note(self):
+        self.config = archived_sequential_config()
         engine = PerformanceEngine(self.config, selection_seed=8)
         only_first = [True, False, False, False, False, False]
         only_fifth = [False, False, False, False, True, False]
@@ -566,6 +576,7 @@ class EnergySelectionTests(unittest.TestCase):
         self.assertEqual(engine.last_a_chord, chord)
 
     def test_comparison_keeps_timing_and_every_non_voicing_control_fixed(self):
+        self.config = archived_sequential_config()
         trace = selection_replay(self.config, 'duet', self.fixture)
         self.assertEqual(trace, selection_replay(self.config, 'duet', self.fixture))
         self.assertEqual(trace['seed'], 8)
@@ -585,6 +596,7 @@ class EnergySelectionTests(unittest.TestCase):
         self.assertEqual(changed[:2], [(4.04, 1000), (12.64, 1001)])
 
     def test_replay_routes_no_voicing_until_a_valid_group_exists(self):
+        self.config = archived_sequential_config()
         self.fixture['checkpoints']['A']['initial']['valid'] = [False] * 6
         self.fixture['checkpoints']['A']['switch']['valid'] = [False] * 6
         self.fixture['checkpoints']['B']['initial']['valid'] = [False] * 6

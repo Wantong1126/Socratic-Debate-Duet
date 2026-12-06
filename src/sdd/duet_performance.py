@@ -439,7 +439,8 @@ def _recording_version():
              'src/eeg_preprocessing.py', 'src/sdd/duet_performance.py', 'src/sdd/duet_signals.py',
              'src/sdd/duet_audio.py',
              'src/sdd/duet_acquisition.py', 'src/sdd/duet_calibration.py', 'src/sdd/alpha_brightness.py',
-             'src/sdd/association_features.py', 'src/sdd/performance.py', 'sound/performance_winter.scd')
+             'src/sdd/association_features.py', 'src/sdd/performance.py',
+             'src/sdd/winter_motives.py', 'sound/performance_winter.scd')
     return {**{name: hashlib.sha256((ROOT/name).read_bytes()).hexdigest() for name in paths},
             **sample_versions()}
 

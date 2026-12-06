@@ -1,10 +1,23 @@
 # 当前声音基准
 
-Winter 的两个声部现在分别由 `~winterGround`（和弦）和 `~winterMotives`（单音琶音）构建。`~winterField` 继续接收实时演奏与离线导出的调用。在 SuperCollider 中打开 [winter_demo.scd](../sound/winter_demo.scd)，执行括号内整段即可试听。演示中可用 `~winterRegion.(0)` 到 `~winterRegion.(5)` 选择脑区，下一小节开始交接。
+在 SuperCollider IDE 打开 [winter_demo.scd](../sound/winter_demo.scd)，把光标放进最外层括号，按 Ctrl+Enter。A 持续同一个 Fmaj9，B 以每分钟 90 拍演奏，每八小节换一种弹法，最后留十秒听尾音。播放时单独执行 `~winterRegion.(4)` 可以接管自动轮换，在下一小节开始向 P3 过渡。按 Ctrl+. 可提前结束。
 
-A 的每个音有六个正弦分音，漂移深度从基音的 ±3 音分递增到第六分音的 ±8 音分。用 `driftAmount` 缩放漂移，用 `breathLevel` 调气流量，两者设为 0 可分别关闭。每次起音锁定 `strikeStrength`（0–1，默认 1），让弱奏时的气流比和弦更轻。和弦经过轻饱和与暗色低通，再进入空间效果。B 的滤波器随干声强弱开合，左右交替的回声和混响保留各自尾音。正式演奏沿用 A 的和弦时钟和 B 的逐音时钟；B 的 `voicingCrossfade` 决定新音从上一音高滑入的时间。
+| B 的脑区 | 弹法 |
+| --- | --- |
+| F3 | 从和弦里逐级向上走，抵达当前最高一级再回到底部。最高一级缓慢浮动。 |
+| F4 | 在半拍间隔上按概率冒出高音，短促的亮音之间留有空档。 |
+| C3 | 在低音区均分四步，多数落在同一支点，每四步探出一个邻近和弦音。 |
+| C4 | 用三连音里的两格加一格，交替弹出长步和短步。 |
+| P3 | 在高音区随机跳音，有时向左，有时向右，间隙也在变化。 |
+| P4 | 约每六拍向另一端滑行一次，滑过之后还留有 6.8 秒的释放段。 |
 
-2026-12-06：作者选择音源试听③，B 改用真实弓拉颤音琴。正式双人与诊断默认配置中的 `roles.B.timbre` 均为 `bowed_vibraphone`。A 沿用正弦加法音源；B 的音序、速度、起音收尾、延迟和混响沿用各自配置，alpha 控制采样的明暗，眨眼邻音也使用同一采样。实时演奏和离线导出共用这个实现。
+正式双人演奏时，B 的脑区决定弹法，A 当前的和弦提供可以落脚的音。B 独奏、A 尚未给出和弦时，各弹法使用各自脑区的和弦。咬肌继续控制整体速度。每种弹法各有四条平滑变化的随机曲线，分别让步速、跨度、左右位置和持音长度缓慢浮动。新音随当前和弦生成，已经响起的音继续走完自己的音尾。
+
+[winter_arp.scd](../sound/winter_arp.scd) 中的 `~winterArpClock` 负责生成音符。`motive_arp.morph_seconds` 默认为 16 秒，控制一次完整交接的时间。期间旧节奏仍会起音，新节奏从零概率、低力度逐渐加入。途中再换区会从当时六个脑区各自的占比继续。演示读取 [first_live.json](../config/first_live.json)，常规配置见 [performance.json](../config/performance.json)。其中 `bpm` 设置基础拍速，`seed` 设置随机序列的起点。
+
+[performance_winter.scd](../sound/performance_winter.scd) 的 `~winterMotives` 接收每次起音的参数。短音轮用八个位置，P4 的滑音另用八个。所有音进入同一套弓拉颤音琴空间效果，左侧回声在 3/8 拍后出现，右侧回声再晚 5/8 拍。混响入口混入高八度。`delayMix` 控制回声，`shimmerMix` 控制高八度的发送量，`reverbMix` 控制混响量。保存了旧乐谱的录制仍按原谱回放。
+
+A 的每个音有六个正弦分音，漂移深度从基音的 ±3 音分递增到第六分音的 ±8 音分。用 `driftAmount` 缩放漂移，用 `breathLevel` 调气流量，两者设为 0 可分别关闭。每次起音锁定 `strikeStrength`（0–1，默认 1），让弱奏时的气流比和弦更轻。和弦经过轻饱和与暗色低通，再进入空间效果。
 
 试听③的三段 VCSL CC0 延音录音已制成循环，随项目放在 `sound/samples/bowed_vibraphone/`；来源、处理方法、实测根音和文件指纹见其中的 `manifest.json`，许可见 `LICENSE.txt`。启动时先加载采样，按实测根音移调到 B 的音符。新录制保存采样指纹；旧录制按自己保存的 `winter` / `woodwind` 设置选择原合成音源。
 

@@ -155,8 +155,8 @@
     })
 };
 
-// Layer B — 每拍只触发一个音；多个槽只用来保存尾音。固定包络的旧乐谱最多需要 36 槽。
-~winterMotives = { |name, blinkEnabled=false, source=\winter|
+// 历史录音的逐音协议，保留原来的 36 个尾音槽。
+~winterLegacyMotives = { |name, blinkEnabled=false, source=\winter|
     SynthDef(name, {
         var gate = \gate.kr(1), bank = \voicingBank.kr(0);
         var target = ~winterFrequencies.(bank)[0].clip(40,1400);
@@ -224,10 +224,87 @@
     })
 };
 
+// B 独享一个回声环。单声道发送先到左边，交叉反馈后到右边，再折回左边。
+~winterMotiveRoom = { |dry, beat|
+    var back = LocalIn.ar(2);
+    var send = dry.sum * 0.55;
+    var times = Lag.kr(beat.clip(0.16, 2), 0.3) * [0.375, 0.625];
+    var echo = DelayC.ar([send + (back[1]*0.36), back[0]*0.78], 1.3, times);
+    var direct, octave, wet;
+    echo = LPF.ar(HPF.ar(echo, \delayHighpassHz.kr(240)), 4600);
+    LocalOut.ar(echo);
+    direct = dry + (echo * Lag.kr(\delayMix.kr(0.65).clip(0,1), 0.04) * 0.58);
+    // 在混响入口混入高八度，保住干声的原音高。每层只计算一次移调和混响。
+    send = direct.sum * 0.5;
+    octave = PitchShift.ar(HPF.ar(send, 420), 0.18, 2, 0.006, 0.009);
+    wet = GVerb.ar(send + (LPF.ar(octave, 6500) * \shimmerMix.kr(0.55).clip(0,1)),
+        48, \reverbTime.kr(6).clip(0.2,30), 0.55, 0.5, 26, 0, 0.18, 0.72, 64);
+    ~winterRoomMix.(direct, LPF.ar(HPF.ar(wet, \reverbHighpassHz.kr(260)), 6800))
+};
+
+// 触发器在起音前混合六种律动。noteRegion 是这个音实际采用的弹法。
+// P4 有自己的八个长音槽，密集的阶梯音不会抢走仍在滑行的音。所有音共用原来的房间。
+~winterMotives = { |name, blinkEnabled=false, source=\winter, archived=false|
+    SynthDef(name, {
+        var gate = \gate.kr(1);
+        var region = if(archived) { \motiveRegion.kr(0) } { \noteRegion.kr(0) }.clip(0,5);
+        var hit = \noteTrigger.tr(0) * gate;
+        var slots = if(archived, 8, 16);
+        var current = if(archived) { (PulseCount.kr(hit)-1) % 8 } { \noteSlot.kr(0) };
+        var color = ~winterBrightness.(), beat = \beatSeconds.kr(2/3);
+        var levels = if(archived) {
+            var morph = \morphSeconds.kr(0.35).clip(0.02,1.5);
+            Array.fill(6, { |i| VarLag.kr((region-i).abs < 0.5, morph, warp: \sine).sqrt })
+        };
+        var attack = Select.kr(region, [0.012,0.006,0.007,0.048,0.003,0.55]);
+        var release = Select.kr(region, [0.15,0.32,0.08,0.42,0.065,6.8]);
+        var shade = Select.kr(region, [1.1,1.8,0.43,0.88,2.0,0.92]);
+        var gain = Select.kr(region, [1.0,0.93,1.3,0.93,1.14,0.64]);
+        var makeTone, neighbor, dip = 0, dipSlot = 0, dry;
+        if(source == \bowedVibraphone) {
+            makeTone = { |f, dest| ~winterBowedVibraphoneTone.(f, dest, color[0], 1) };
+        } {
+            var partials = ~winterWeights.(color[0], \woodwind.ir(0));
+            makeTone = { |f| ~winterTone.(f, partials, 1!6) };
+        };
+        if(blinkEnabled) {
+            var tremble = \trembleTrigger.tr(0) * gate;
+            var duration = \trembleDuration.kr(0.12).max(0.008);
+            var fade = \trembleFade.kr(0.02).clip(0.002, duration*0.5);
+            var neighborPitch = Latch.kr(\trembleFrequency.kr(440), tremble);
+            neighbor = makeTone.(neighborPitch, neighborPitch);
+            dipSlot = Latch.kr(\trembleSlot.kr(0).clip(0,slots-1), tremble);
+            dip = EnvGen.ar(Env([0,1,1,0], [fade,duration-(2*fade),fade], \sine), tremble);
+        };
+        dry = Mix.fill(slots, { |slot|
+            var strike = hit * ((current-slot).abs < 0.5);
+            var lane = Latch.kr(region, strike);
+            var target = Latch.kr(\noteFrequency.kr(440), strike).clip(40,1400);
+            var origin = Latch.kr(\glideOrigin.kr(220), strike).clip(40,1400);
+            var hold = Latch.kr(\noteHold.kr(0.12), strike).max(0.008);
+            var arc = (Sweep.kr(strike) / (hold*0.82).max(0.08)).clip(0,1);
+            var freq = Select.kr((lane-5).abs < 0.5, [target, origin * ((target/origin) ** arc)]);
+            var env = EnvGen.kr(Env.asr(Latch.kr(attack, strike), 1, Latch.kr(release, strike), \sine),
+                Trig1.kr(strike, hold) * gate);
+            var tone = makeTone.(freq, target);
+            var pan = Latch.kr(\notePan.kr(0), strike);
+            var level = Latch.kr(\noteStrength.kr(1) * gain, strike);
+            if(archived) { level = level * Select.kr(lane, levels) } {
+                pan = pan + SinOsc.kr(0.021 + (slot*0.0007), slot*1.7, 0.028);
+            };
+            if(blinkEnabled) { tone = tone + ((neighbor-tone) * dip * ((dipSlot-slot).abs < 0.5)) };
+            tone = ~winterFilter.(tone, \cutoffHz.kr(3200) * color[1] * Latch.kr(shade, strike));
+            Pan2.ar(tone * env * level * 0.008, pan)
+        });
+        ~winterOutput.(~winterMotiveRoom.(dry, beat));
+    })
+};
+
 // 兼容实时演奏、旧录制和离线导出的构建入口。角色只在构建时选择一次。
-~winterField = { |name, role, blinkEnabled=false, source=\winter|
+~winterField = { |name, role, blinkEnabled=false, source=\winter, regional=false|
     switch(role,
         \A, { ~winterGround.(name, blinkEnabled) },
-        \B, { ~winterMotives.(name, blinkEnabled, source) },
+        \B, { if(regional) { ~winterMotives.(name, blinkEnabled, source, true) }
+            { ~winterLegacyMotives.(name, blinkEnabled, source) } },
         { Error("Unknown Winter role: " ++ role).throw })
 };

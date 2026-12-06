@@ -1,5 +1,5 @@
 {
-  "tonic": "A: channel-specific floating chords; B: A minor pentatonic (A C D E G)",
+  "tonic": "Channel-specific extended chords for ground and motives",
   "group_names_A": ["Fmaj9", "F#m11", "Cm(add9)", "Csus2/G", "Cmaj7(#11)", "A7sus4(add13)"],
   "groups_A": [
     [41, 45, 48, 52, 55],
@@ -9,14 +9,7 @@
     [48, 52, 55, 59, 66],
     [45, 50, 55, 64, 66]
   ],
-  "groups_B": [
-    [69, 72, 76, 79],
-    [72, 76, 79, 81],
-    [74, 76, 81, 84],
-    [76, 79, 81, 86],
-    [67, 74, 79, 81],
-    [69, 76, 79, 84]
-  ],
+  "motive_arp": {"bpm": 90, "morph_seconds": 16, "seed": 8},
   "brightness_normal": [1, 1, 1, 1],
   "brightness_bright": [0.18, 1, 1, 1],
   "preview_harmonic_tilt": 1.0,

@@ -12,6 +12,7 @@ import time
 
 from .music_mapping import hz
 from .mapping_render import sc_atom
+from .winter_motives import MorphingArp, MotiveTransport, validate_score
 
 ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_SELECTION_BETA = 2.0
@@ -54,6 +55,19 @@ def drift_route(chord):
 
 def load_performance_config(path=ROOT/'config/performance.json'):
     c = json.loads(Path(path).read_text(encoding='utf-8'))
+    if 'motive_arp' in c:
+        arp = c['motive_arp']
+        if (not 30 <= arp['bpm'] <= 180 or not 1 <= arp['morph_seconds'] <= 120
+                or type(arp['seed']) is not int):
+            raise ValueError('arp needs 30..180 BPM, a 1..120 second morph and an integer seed')
+        c['groups_B'] = c['groups_A']
+    elif 'motive_score' in c:
+        score = c['motive_score']
+        if isinstance(score, str):
+            score = json.loads((Path(path).parent/score).read_text(encoding='utf-8'))
+        validate_score(score, c['groups_A'])
+        c['motive_score'] = score  # Record the full score for deterministic replay.
+        c['groups_B'] = [row['notes'] for row in score['regions']]
     # F1 and F4 configurations written before F3 are still usable.
     c.setdefault('selection_beta', DEFAULT_SELECTION_BETA)
     if c.get('alpha_brightness_mode', 'two_state_preview') not in ('continuous', 'two_state_preview'):
@@ -76,8 +90,6 @@ def load_performance_config(path=ROOT/'config/performance.json'):
                    or not c['frequency_range_hz'][0] <= hz(n) <= c['frequency_range_hz'][1]
                    for n in notes):
                 raise ValueError('notes must be integer MIDI pitches within frequency range')
-            if role == 'B' and any(n % 12 not in (9, 0, 2, 4, 7) for n in notes):
-                raise ValueError('B notes must be in A minor pentatonic')
     for name in ('brightness_normal', 'brightness_bright'):
         if len(c[name]) != 4 or any(not math.isfinite(v) or not 0 <= v <= 1 for v in c[name]):
             raise ValueError('four finite spectral weights required')
@@ -231,6 +243,8 @@ class PerformanceScheduler:
         """Enter formal performance with uninitialized, silent voices."""
         self.formal = True
         self.engine.set_performance(True, at)
+        if self.engine.motives:
+            self.engine.motives.at = at
         messages = []
         for role in ('A', 'B'):
             messages.append(self.engine.start_voice(role, at, silent_start=True))
@@ -298,6 +312,9 @@ class PerformanceScheduler:
             state = self.engine.states[role]
             mode = self.mode[role] if self.formal else 'normal'
             if mode in ('muted', 'waiting') or (role == 'A' and mode == 'hold'):
+                if role == 'B' and self.engine.motives:
+                    transport = self.engine.motives
+                    transport.advance(at, transport.rate)
                 clock.suspend()
                 continue
             energy, valid, jaw, _ = self.inputs[role]
@@ -329,7 +346,7 @@ class PerformanceScheduler:
                 if role == 'B':
                     self.group_at = at+5 if self.group_at is None or at-self.group_at > .5 else self.group_at+5
             if role == 'B':
-                notes = self.engine.play_b_note(at, due)
+                notes = self.engine.play_b_note(at, due, speed_ratio=clock.rate/low)
                 if self.formal and notes and self.b_muted:
                     messages.append([at, ['n_set', self.engine.node('B'), 'sensorMuted', 0]])
                     self.b_muted = False
@@ -350,6 +367,13 @@ class PerformanceEngine:
                                               brightness=.5 if self.continuous_alpha else 'normal')
                        for role in ('A', 'B')}
         self.states['B'].speed = 1/config['note_interval_seconds']
+        self.motives = (MotiveTransport(config['motive_score'], self.states['B'].group)
+                        if 'motive_score' in config else None)
+        self.arp = config.get('motive_arp')
+        if self.arp:
+            self.motives = MorphingArp(self.arp, config['groups_A'], self.states['B'].group,
+                                       self.arp['seed'] + (selection_seed or 0), config['frequency_range_hz'])
+        self.last_b_chord = None
         self.last_time = -1.0
         self.performance_since = math.inf
         self.blink_since = {'A': -math.inf, 'B': -math.inf}
@@ -359,6 +383,9 @@ class PerformanceEngine:
         self.last_a_chord = None
         self.last_b_note = None
         self.last_b_interval = None
+        self.last_b_hold = None
+        self.b_slot = -1
+        self.arp_slots = [-1, -1]
         self.silent_starts = set()
         self.b_tremble_until = -math.inf
         self.b_note_due = False
@@ -381,6 +408,10 @@ class PerformanceEngine:
         definition = 'performanceField'+role
         if role == 'B' and config['roles']['B'].get('timbre') == 'bowed_vibraphone':
             definition += 'BowedVibraphone'
+        if role == 'B' and self.motives:
+            definition += 'Arp' if self.arp else 'Regional'
+            self.b_slot = -1
+            self.arp_slots = [-1, -1]
         message = ['s_new', definition, self.node(role), 0, 0,
             'musicEnabled', 1, 'transportAlive', int(audible), 'masterEnergy', config['master_energy'],
             'noteMode', int(role == 'B'), 'attack', 2.0 if role == 'A' else .05]
@@ -430,6 +461,8 @@ class PerformanceEngine:
         return [at, message]
 
     def emit_voicing(self, role, at):
+        if role == 'B' and self.motives:
+            return self.play_b_note(at, True)
         state = self.states[role]
         notes = self.voicing(role)
         if not notes:
@@ -481,6 +514,8 @@ class PerformanceEngine:
             return messages
         state.group = group
         state.note_position = 0
+        if role == 'B' and self.motives:
+            self.motives.request(group, at)
         if role == 'A':
             messages += self.emit_voicing(role, at)
         return messages
@@ -595,13 +630,15 @@ class PerformanceEngine:
             return []
         note_at, pitch, group = self.last_b_note
         hold = B_NOTE_HOLD_SECONDS
-        if 'note_envelope' in self.config:
+        if self.motives and self.last_b_hold is not None:
+            hold = self.last_b_hold
+        elif 'note_envelope' in self.config:
             hold = min(hold, self.last_b_interval)
         if not max(self.performance_since, note_at) <= at < note_at+hold:
             event['reason'] = 'no_current_b_note'
             return []
-        chord = self.config['groups_B'][group]
-        lower = max((tone for tone in chord if tone < pitch), default=None)
+        chord = self.last_b_chord or self.config['groups_B'][group]
+        lower = None if self.arp else max((tone for tone in chord if tone < pitch), default=None)
         if lower is None:
             lower = lower_chord_tone(pitch, chord)
         low, high = self.config['frequency_range_hz']
@@ -612,13 +649,18 @@ class PerformanceEngine:
         fade = self.config['blink']['b_crossfade_seconds']
         # A blink coinciding with a new note needs an audible home pitch before the dip.
         age = self.config['blink'].get('b_minimum_note_age_seconds', 0.)
+        if self.motives:
+            age = min(age, hold * 0.5)
         starts_at = max(at, note_at+age)
         self.b_tremble_until = starts_at+duration
         event.update(accepted=True, reason='', group=group, midi=[pitch, lower, pitch],
                      returns_at=self.b_tremble_until, crossfade_seconds=fade)
         if age:
             event['starts_at'] = starts_at
-        return [[starts_at, ['n_set', self.node('B'), 'trembleFrequency', hz(lower),
+        # The regional clock keeps running during a blink. Bend the note that
+        # accepted the gesture even when another slot sounds before its return.
+        slot = ['trembleSlot', self.b_slot] if self.motives else []
+        return [[starts_at, ['n_set', self.node('B'), *slot, 'trembleFrequency', hz(lower),
                       'trembleDuration', duration, 'trembleFade', fade, 'trembleTrigger', 1]]]
 
     def advance_blinks(self, at):
@@ -642,8 +684,14 @@ class PerformanceEngine:
             state.speed = targets['speed']
         return messages
 
-    def play_b_note(self, at, due):
+    def play_b_note(self, at, due, *, speed_ratio=None):
         state = self.states['B']
+        if self.motives:
+            if speed_ratio is None:
+                speed_ratio = state.speed * self.config['note_interval_seconds']
+            settings = self.arp or self.config['motive_score']
+            rate = settings['bpm']/60 * math.sqrt(speed_ratio)
+            return self.play_motive(at, rate)
         self.b_note_due |= due
         if not self.b_note_due or at < self.b_tremble_until or state.group is None:
             return []
@@ -651,6 +699,29 @@ class PerformanceEngine:
         messages = self.emit_voicing('B', at)
         state.note_position += 1
         return messages
+
+    def play_motive(self, at, rate):
+        state = self.states['B']
+        if self.arp:
+            self.motives.chord = self.last_a_chord[1] if self.last_a_chord else None
+        note = self.motives.advance(at, rate)
+        if note is None or state.group is None:
+            return []
+        if self.arp:
+            self.last_b_chord = note['chord']
+            bank = int(note['region'] == 5)
+            self.arp_slots[bank] = (self.arp_slots[bank]+1) % 8
+            self.b_slot = bank*8 + self.arp_slots[bank]
+        else:
+            self.b_slot = (self.b_slot + 1) % 8
+        self.last_b_note = at, note['pitch'], note['region']
+        self.last_b_interval, self.last_b_hold = note['interval'], note['hold']
+        articulation = (['noteRegion', note['region'], 'noteSlot', self.b_slot] if self.arp
+                        else ['motiveRegion', note['region']])
+        return [[at, ['n_set', self.node('B'), *articulation,
+                      'noteFrequency', hz(note['pitch']), 'glideOrigin', hz(note['origin']),
+                      'notePan', note['pan'], 'noteStrength', note['strength'],
+                      'beatSeconds', 1/rate, 'noteHold', note['hold'], 'noteTrigger', 1]]]
 
     def advance(self, at):
         if not math.isfinite(at) or at < self.last_time:
@@ -662,7 +733,7 @@ class PerformanceEngine:
         # No catch-up burst after a host stall.
         messages = self.advance_blinks(at)
         notes = self.play_b_note(at, state.group is not None and at+1e-9 >= state.next_note)
-        if notes:
+        if notes and not self.motives:
             state.next_note = at+1/state.speed
         return messages + notes
 
@@ -716,6 +787,10 @@ def _diagnostic_score(config, parts, fixture=None):
             for role in ('A', 'B'):
                 score += engine.set_brightness(role, 'bright' if step == 180 else 'normal', t)
         score += engine.advance(t)
+        if engine.motives:
+            # Match the live 10 ms poll, including swung notes between checkpoints.
+            for offset in range(1, 10):
+                score += engine.advance(round(t + offset/100, 5))
     for role in ('A', 'B'):
         score.append([MUSIC_END, ['n_set', engine.node(role), 'gate', 0]])
     score.append([RENDER_END, ['c_set', 0, 0]])
@@ -812,6 +887,12 @@ thisProcess.interpreter.executeFile(root +/+ "sound/performance_winter.scd");
 };
 definition = ~winterField.value(\performanceFieldBBowedVibraphone, \B, BLINK_ENABLED, \bowedVibraphone);
 definition.writeDefFile(defDirectory);
+[\winter, \bowedVibraphone].do { |source|
+    var name = if(source == \winter, \performanceFieldBRegional, \performanceFieldBBowedVibraphoneRegional);
+    ~winterField.(name, \B, BLINK_ENABLED, source, true).writeDefFile(defDirectory);
+    name = if(source == \winter, \performanceFieldBArp, \performanceFieldBBowedVibraphoneArp);
+    ~winterMotives.(name, BLINK_ENABLED, source).writeDefFile(defDirectory);
+};
 '''.replace('BLINK_ENABLED', str(blink).lower())
 
 
