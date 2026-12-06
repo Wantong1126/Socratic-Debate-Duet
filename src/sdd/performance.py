@@ -51,7 +51,7 @@ def load_performance_config(path=ROOT/'config/performance.json'):
     c.setdefault('selection_beta', DEFAULT_SELECTION_BETA)
     if c.get('alpha_brightness_mode', 'two_state_preview') not in ('continuous', 'two_state_preview'):
         raise ValueError('unknown duet alpha brightness mode')
-    if c['roles']['B'].get('timbre', 'winter') not in ('woodwind', 'winter'):
+    if c['roles']['B'].get('timbre', 'winter') not in ('woodwind', 'winter', 'bowed_vibraphone'):
         raise ValueError('unknown B timbre')
     c.setdefault('speed', {'A': [.125, .5], 'B': [1.25, 5.], 'smoothing_seconds': .25})
     energy_probabilities([0.]*6, [False]*6, c['selection_beta'])
@@ -356,7 +356,10 @@ class PerformanceEngine:
 
     def start_voice(self, role, at, *, alpha_association=False, audible=True, silent_start=False):
         config = self.config
-        message = ['s_new', 'performanceField'+role, self.node(role), 0, 0,
+        definition = 'performanceField'+role
+        if role == 'B' and config['roles']['B'].get('timbre') == 'bowed_vibraphone':
+            definition += 'BowedVibraphone'
+        message = ['s_new', definition, self.node(role), 0, 0,
             'musicEnabled', 1, 'transportAlive', int(audible), 'masterEnergy', config['master_energy'],
             'noteMode', int(role == 'B'), 'attack', 2.0 if role == 'A' else .05]
         envelope = config.get('note_envelope')
@@ -743,14 +746,40 @@ def blink_acceptance(config):
         config=config, groups=[[.04, 0], [8., 3]], music_end=music_end, events=events)
 
 
+def bowed_vibraphone_bank():
+    """Project-owned copies of the exact CC0 loops selected in audition three."""
+    directory = ROOT/'sound/samples/bowed_vibraphone'
+    manifest = json.loads((directory/'manifest.json').read_text(encoding='utf-8'))
+    samples = [(index, sample['root_hz'], directory/sample['file'])
+               for index, sample in enumerate(manifest['samples'])]
+    for _, _, path in samples:
+        if not path.is_file():
+            raise FileNotFoundError('Bowed vibraphone sample missing: '+str(path))
+    return samples
+
+
+def sample_versions():
+    files = [ROOT/'sound/samples/bowed_vibraphone/manifest.json',
+             *(path for _, _, path in bowed_vibraphone_bank())]
+    return {path.relative_to(ROOT).as_posix(): hashlib.sha256(path.read_bytes()).hexdigest()
+            for path in files}
+
+
 def sc_setup(*, blink=False):
-    """One SynthDef factory/preset for real time and offline rendering."""
-    return r'''
+    """Shared SynthDefs and sample-load commands for live and offline sound."""
+    samples = bowed_vibraphone_bank()
+    setup = ('\n~winterSampleBuffers = '+sc_atom([index for index, _, _ in samples])+';\n'
+             '~winterSampleRoots = '+sc_atom([root for _, root, _ in samples])+';\n'
+             '~winterSampleCommands = '+sc_atom([['b_allocRead', index, str(path), 0, -1]
+                                                for index, _, path in samples])+';\n')
+    return setup+r'''
 thisProcess.interpreter.executeFile(root +/+ "sound/performance_winter.scd");
 [\A, \B].do { |role|
     definition = ~winterField.value(("performanceField" ++ role).asSymbol, role, BLINK_ENABLED);
     definition.writeDefFile(defDirectory);
 };
+definition = ~winterField.value(\performanceFieldBBowedVibraphone, \B, BLINK_ENABLED, \bowedVibraphone);
+definition.writeDefFile(defDirectory);
 '''.replace('BLINK_ENABLED', str(blink).lower())
 
 
@@ -835,7 +864,11 @@ def run_live_speed(args, config):
 s = Server(\\performance, NetAddr("127.0.0.1", PORT));
 s.options.numInputBusChannels=0; s.options.numOutputBusChannels=2;
 s.options.memSize=262144; s.options.numWireBufs=1024;
-s.waitForBoot({ s.sendMsg(\\d_loadDir, DEF); s.sync; "SPEED_READY".postln; }, 20, { 1.exit });
+s.waitForBoot({
+    s.sendMsg(\\d_loadDir, DEF);
+    ~winterSampleCommands.do { |command| s.sendMsg(*command) };
+    s.sync; "SPEED_READY".postln;
+}, 20, { 1.exit });
 )'''.replace('PORT', str(port)).replace('DEF', sc_atom(str(output)))
     script.write_text(header+body, encoding='utf-8')
     connections = {}
@@ -999,7 +1032,8 @@ def play_scores(jobs, inputs, output, *, render, blink, rms_start=1, check_signa
 options = ServerOptions.new;
 options.numOutputBusChannels = 2; options.numInputBusChannels = 0;
 options.memSize = 262144; options.numWireBufs = 1024;
-Score([[0.0, [\d_loadDir, DEF_PATH]]] ++ score).recordNRT(
+Score([[0.0, [\d_loadDir, DEF_PATH]]] ++
+    ~winterSampleCommands.collect({ |command| [0.0, command] }) ++ score).recordNRT(
     oscFilePath: OUTPUT_PATH++".osc", outputFilePath: OUTPUT_PATH,
     sampleRate: 48000, headerFormat: "WAV", sampleFormat: "int24",
     options: options, duration: SCORE_END,
@@ -1013,7 +1047,9 @@ s = Server(\performance, NetAddr("127.0.0.1", SERVERPORT));
 s.options.numInputBusChannels = 0; s.options.numOutputBusChannels = 2;
 s.options.memSize = 262144; s.options.numWireBufs = 1024; s.options.sampleRate = 48000;
 s.waitForBoot({ Routine({
-    s.sendMsg(\d_loadDir, DEF_PATH); s.sync;
+    s.sendMsg(\d_loadDir, DEF_PATH);
+    ~winterSampleCommands.do { |command| s.sendMsg(*command) };
+    s.sync;
     Score(score).play(s);
     SCORE_END.wait; s.quit; 1.wait; "PERFORMANCE_COMPLETE".postln; 0.exit;
 }).play(SystemClock) }, 20, { 1.exit });
@@ -1030,6 +1066,7 @@ s.waitForBoot({ Routine({
             raise RuntimeError('performance failed; inspect '+str(output/(name+'.log')))
         manifest[name] = dict(core_sha256=hashlib.sha256(core.read_bytes()).hexdigest(),
             winter_sha256=hashlib.sha256((ROOT/'sound/performance_winter.scd').read_bytes()).hexdigest(),
+            samples_sha256=sample_versions(),
             score_sha256=hashlib.sha256(json.dumps(score).encode()).hexdigest(),
             human_listening='pending')
         if render:

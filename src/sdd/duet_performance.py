@@ -433,12 +433,15 @@ def _actions(path):
 
 
 def _recording_version():
+    from .performance import sample_versions
+
     paths = ('config/live_eeg.toml', 'src/eeg_control_session.py', 'src/eeg_control_features.py',
              'src/eeg_preprocessing.py', 'src/sdd/duet_performance.py', 'src/sdd/duet_signals.py',
              'src/sdd/duet_audio.py',
              'src/sdd/duet_acquisition.py', 'src/sdd/duet_calibration.py', 'src/sdd/alpha_brightness.py',
              'src/sdd/association_features.py', 'src/sdd/performance.py', 'sound/performance_winter.scd')
-    return {name: hashlib.sha256((ROOT/name).read_bytes()).hexdigest() for name in paths}
+    return {**{name: hashlib.sha256((ROOT/name).read_bytes()).hexdigest() for name in paths},
+            **sample_versions()}
 
 
 def live_duet(args, output):

@@ -18,15 +18,32 @@
     }))
 };
 
+// The selected audition's recorded, looped sustains; buffers are loaded before playing.
+~winterBowedVibraphoneTone = { |frequency, brightness, detune|
+    var thresholds, index, buffer, rootHz, rate, position, recorded, softened;
+    thresholds = Array.fill(~winterSampleRoots.size-1, { |i|
+        (~winterSampleRoots[i] * ~winterSampleRoots[i+1]).sqrt
+    });
+    index = Mix(thresholds.collect({ |threshold| frequency > threshold }));
+    buffer = Select.kr(index, ~winterSampleBuffers);
+    rootHz = Select.kr(index, ~winterSampleRoots);
+    rate = (frequency.clip(40,1400) / rootHz) * BufRateScale.kr(buffer) * detune[1];
+    position = Phasor.ar(0, rate, 0, BufFrames.kr(buffer));
+    recorded = BufRd.ar(1, buffer, position, 1, 4);
+    softened = LPF.ar(recorded, ((frequency*4)+650).clip(900,6000));
+    (softened * (1-brightness)) + (recorded * brightness)
+};
+
 ~winterFilter = { |tone, contour, cutoff, resonance, cutoffGain|
     RLPF.ar(tone, (cutoff.clip(500,7500) * (1 + (contour*0.3)) * cutoffGain).clip(500,7500),
         resonance.clip(0.7,2).reciprocal)
 };
 
 // Persistent role synths: immutable pitch per overlapping envelope, shared FX.
-~winterField = { |name, role, blinkEnabled=false|
+~winterField = { |name, role, blinkEnabled=false, source=\winter|
     var isB = role == \B, capacity = if(role == \B) { 36 } { 6 };
     var driftEnabled = blinkEnabled and: { isB.not };
+    var sampledB = isB and: { source == \bowedVibraphone };
     SynthDef(name, { |out=0, gate=1, transportAlive=1, outputTrim=0.42,
         reverbMix=0.4, reverbTime=9,
         cutoffHz=1800, resonanceQ=1.1, chordAttack=2.5, chordRelease=6,
@@ -36,7 +53,7 @@
         var weights, tremble, neighborFrequency, trembleDuration, trembleFade;
         var driftStep, driftAttack, dryEpoch, ambienceLevel, releaseOnNextNote, previewHarmonicTilt;
         var continuous, woodwind, breath, liminalMix, noteInterval, noteAttack, noteRelease;
-        var noteReleaseRatio, driftLowest, liftSend, separated;
+        var noteReleaseRatio, driftLowest, liftSend, separated, makeTone;
         liminalMix = NamedControl.ir(\liminalMix, 0);
         bank = NamedControl.kr(\voicingBank, 0);
         frequencies = Select.kr(bank, [
@@ -80,6 +97,13 @@
         };
         partialWeights = basePartials.collect({ |base, index| base + ((brightPartials[index]-base) * brightness) });
         partialWeights = partialWeights * (basePartials.squared.sum / partialWeights.squared.sum).sqrt;
+        makeTone = { |frequency, detune|
+            if(sampledB) {
+                ~winterBowedVibraphoneTone.value(frequency, brightness, detune)
+            } {
+                ~winterTone.value(frequency, partialWeights, detune)
+            }
+        };
         cutoffGain = Select.kr(associationBrightness.max(continuous), [shade.sqrt, 1]);
         trigger = if(isB) { NamedControl.tr(\noteTrigger, 0) } {
             (Changed.kr(bank) + Impulse.kr(0)) * chordEnabled
@@ -128,12 +152,12 @@
             detunes = Array.fill(count, { |n| ~winterDetune.value((slot*6)+n, liminalMix) });
             gains = if(driftEnabled) { Latch.kr(weights, hit) } { weights };
             tone = Mix(Array.fill(count, { |n|
-                ~winterTone.value(pitches[n], partialWeights, detunes[n]) * gains[n] / if(isB) { 1 } { 2 }
+                makeTone.value(pitches[n], detunes[n]) * gains[n] / if(isB) { 1 } { 2 }
             }));
             if(blinkEnabled and: { isB }) {
                 // Crossfade only the slot that holds the newest note at the blink.
                 var event = tremble * ((counter-slot).abs < 0.5) * gate;
-                var neighbor = ~winterTone.value(Latch.kr(neighborFrequency, event), partialWeights, detunes[0]);
+                var neighbor = makeTone.value(Latch.kr(neighborFrequency, event), detunes[0]);
                 var mix = EnvGen.ar(Env([0,1,1,0], [trembleFade, trembleDuration-(2*trembleFade), trembleFade], \lin), event);
                 tone = (tone * (1-mix)) + (neighbor * mix);
             };

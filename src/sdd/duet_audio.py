@@ -44,7 +44,9 @@ stop = {
     };
 };
 s.waitForBoot({ Routine({
-    s.sendMsg(\d_loadDir, defDirectory); s.sync;
+    s.sendMsg(\d_loadDir, defDirectory);
+    ~winterSampleCommands.do { |command| s.sendMsg(*command) };
+    s.sync;
     s.sendMsg(\d_recv, SynthDef(\duetMaster, { |alive=1|
         ReplaceOut.ar(0, In.ar(0, 2) * LagUD.kr(alive, 0.15, 0.5));
     }).asBytes);

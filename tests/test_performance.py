@@ -7,7 +7,8 @@ import unittest
 
 from src.sdd.performance import (PerformanceEngine, blink_acceptance, diagnostic_score, drift_route,
                                  energy_probabilities, load_performance_config,
-                                 selection_replay, PerformanceScheduler, RateClock, speed_score)
+                                 selection_replay, PerformanceScheduler, RateClock, speed_score,
+                                 bowed_vibraphone_bank)
 from src.sdd.music_mapping import hz
 
 
@@ -72,6 +73,54 @@ class PerformanceTests(unittest.TestCase):
         message = self.engine.set_brightness('A', 'bright', 1)[0][1]
         self.assertEqual(message, ['n_setn', 1000, 'musicGroups', 4,
                                    *self.config['brightness_bright']])
+
+
+class BowedVibraphoneTests(unittest.TestCase):
+    def test_selected_source_changes_only_b_and_keeps_its_existing_controls(self):
+        root = Path(__file__).resolve().parents[1]
+        selected = load_performance_config(root/'config/first_live.json')
+        previous = copy.deepcopy(selected)
+        previous['roles']['B']['timbre'] = 'woodwind'
+        before, after = PerformanceEngine(previous), PerformanceEngine(selected)
+        self.assertEqual(before.start_voice('A', 0), after.start_voice('A', 0))
+        old_b, new_b = before.start_voice('B', 0)[1], after.start_voice('B', 0)[1]
+        self.assertEqual(new_b[1], 'performanceFieldBBowedVibraphone')
+        expected = old_b.copy()
+        expected[1] = new_b[1]
+        del expected[expected.index('woodwind'):expected.index('woodwind')+2]
+        self.assertEqual(expected, new_b)
+        for at in (0., .8, 1.4, 2.8):
+            self.assertEqual(before.advance(at), after.advance(at))
+        self.assertEqual(before.set_brightness('B', .75, 3), after.set_brightness('B', .75, 3))
+
+    def test_recordings_with_the_old_sources_still_select_their_own_synth(self):
+        for timbre in ('winter', 'woodwind'):
+            config = load_performance_config()
+            config['roles']['B']['timbre'] = timbre
+            message = PerformanceEngine(config).start_voice('B', 0)[1]
+            self.assertEqual(message[1], 'performanceFieldB')
+            self.assertEqual('woodwind' in message, timbre == 'woodwind')
+        del config['roles']['B']['timbre']
+        self.assertEqual(PerformanceEngine(config).start_voice('B', 0)[1][1], 'performanceFieldB')
+
+    def test_selected_recordings_are_shipped_with_their_measured_roots(self):
+        import hashlib
+        import numpy as np
+        from scipy.io import wavfile
+
+        bank = bowed_vibraphone_bank()
+        np.testing.assert_allclose([root for _, root, _ in bank], [220, 392, 880], rtol=.002)
+        directory = bank[0][2].parent
+        manifest = json.loads((directory/'manifest.json').read_text(encoding='utf-8'))
+        self.assertEqual(manifest['license'], 'CC0-1.0')
+        for (_, _, path), sample in zip(bank, manifest['samples']):
+            self.assertEqual(hashlib.sha256(path.read_bytes()).hexdigest(), sample['sha256'])
+            rate, audio = wavfile.read(path)
+            self.assertEqual(rate, 44100)
+            self.assertEqual(audio.ndim, 1)
+            self.assertTrue(np.isfinite(audio).all())
+            self.assertGreater(np.sqrt(np.mean(audio**2)), .1)
+            self.assertGreater(len(audio)/rate, 2.7)
 
 
 

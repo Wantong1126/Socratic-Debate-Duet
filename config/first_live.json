@@ -57,7 +57,7 @@
       "attack_seconds": 2.0, "release_seconds": 3.4
     },
     "B": {
-      "timbre": "woodwind", "output_trim": 16.0,
+      "timbre": "bowed_vibraphone", "output_trim": 16.0,
       "reverb_mix": 0.20, "reverb_seconds": 3.0, "cutoff_hz": 3200
     }
   },

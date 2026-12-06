@@ -1,0 +1,41 @@
+{
+  "name": "Bowed vibraphone",
+  "license": "CC0-1.0",
+  "author": "Versilian Studios / Sam Gossner",
+  "repository": "https://github.com/sgossner/VCSL",
+  "revision": "c1ea7bcc3c7309650ab0da9d15c9cd1fbc4a4c7e",
+  "selected_audition": "recordings/source_audition_20261206/03_bowed_vibes.mp3",
+  "processing": "Original recorded sustain cropped at 1.1 s, crossfaded into an approximately 2.8 s mono loop, DC removed, RMS scaled to 0.74; no resynthesis.",
+  "samples": [
+    {
+      "file": "vibes_a2_loop.wav",
+      "root_hz": 219.82873351796255,
+      "sample_rate": 44100,
+      "seconds": 2.8021768707482995,
+      "crossfade_seconds": 0.1592063492063492,
+      "source_url": "https://raw.githubusercontent.com/sgossner/VCSL/c1ea7bcc3c7309650ab0da9d15c9cd1fbc4a4c7e/Idiophones/Struck%20Idiophones/Vibraphone/Bowed/Vibes_bowed_A2_rr1_Main.wav",
+      "source_sha256": "4c2a8cdbfaa4ee77c9f948cae7b764ce9b316a4eb24ea58f17c45072bf12264f",
+      "sha256": "32947b4a0b3ef65c12a35aefa885af37fe934b6dced14db05be56b77df18c3b9"
+    },
+    {
+      "file": "vibes_g3_loop.wav",
+      "root_hz": 391.78573037706985,
+      "sample_rate": 44100,
+      "seconds": 2.8,
+      "crossfade_seconds": 0.1607936507936508,
+      "source_url": "https://raw.githubusercontent.com/sgossner/VCSL/c1ea7bcc3c7309650ab0da9d15c9cd1fbc4a4c7e/Idiophones/Struck%20Idiophones/Vibraphone/Bowed/Vibes_bowed_G3_rr1_Main.wav",
+      "source_sha256": "4b566300ee58c75de89e97278607f710ba0a807622582118d9f2e451d8bf573c",
+      "sha256": "ca47311eec6b908bfc310b502567797696f29715203cf512f8f3e6c45c2c73a8"
+    },
+    {
+      "file": "vibes_a4_loop.wav",
+      "root_hz": 879.7662671351432,
+      "sample_rate": 44100,
+      "seconds": 2.7996145124716554,
+      "crossfade_seconds": 0.1602721088435374,
+      "source_url": "https://raw.githubusercontent.com/sgossner/VCSL/c1ea7bcc3c7309650ab0da9d15c9cd1fbc4a4c7e/Idiophones/Struck%20Idiophones/Vibraphone/Bowed/Vibes_bowed_A4_rr1_Main.wav",
+      "source_sha256": "78be0c9d01f464cb76a46a398b3ae7ed412e9ae3d573f76c99a6821a1a04279f",
+      "sha256": "b61bdd853ca02aeba2b33af085c0a3baf83a4e5048f7078dbcc80f535a0b8223"
+    }
+  ]
+}

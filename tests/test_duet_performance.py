@@ -36,8 +36,8 @@ class DuetCalibrationIntegrationTests(unittest.TestCase):
         duet.at = 5.
         duet._stage('performance')
         starts = duet.music_scheduler.start(duet.at)
-        self.assertEqual([('continuousBrightness' in m, 'woodwind' in m) for _, m in starts],
-                         [(True, False), (True, True)])
+        self.assertEqual([('continuousBrightness' in m, m[1]) for _, m in starts],
+                         [(True, 'performanceFieldA'), (True, 'performanceFieldBBowedVibraphone')])
         quality = {role: dict(energy=[1.]*6, eeg=dict.fromkeys(ROLES[:6], ''), amount=0., blink='', alpha='')
                    for role in 'AB'}
         for role in 'AB':

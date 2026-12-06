@@ -1,6 +1,6 @@
 # Socratic Debate Duet（SDD）
 
-正式双人入口使用 `python -m src.sdd.mapping_audition`。两人先轮流用一个固定和弦熟悉自己 alpha 带来的明暗变化。正式演奏中，A 的低和弦和 B 的高音木管旋律各自随本人的 alpha 渐亮渐暗。退出会保存双路原始数据、阶段和音乐事件。
+正式双人入口使用 `python -m src.sdd.mapping_audition`。两人先轮流用一个固定和弦熟悉自己 alpha 带来的明暗变化。正式演奏中，A 的低和弦和 B 的弓拉颤音琴旋律各自随本人的 alpha 渐亮渐暗。退出会保存双路原始数据、阶段和音乐事件。
 
 ```powershell
 $take = Join-Path $PWD "recordings/duet_$(Get-Date -Format yyyyMMdd_HHmmss)"

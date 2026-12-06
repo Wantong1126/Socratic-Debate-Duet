@@ -125,6 +125,7 @@
       "release_seconds": 6
     },
     "B": {
+      "timbre": "bowed_vibraphone",
       "reverb_mix": 0.35,
       "reverb_seconds": 8,
       "cutoff_hz": 2400
