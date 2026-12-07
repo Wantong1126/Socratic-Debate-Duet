@@ -15,13 +15,93 @@ $take = Join-Path $PWD "recordings/duet_$(Get-Date -Format yyyyMMdd_HHmmss)"
 
 2026-12-06：上述命令从更新后的 `D:\sdd-sonification` 加载代码和六通道新和弦；`D:\sdd-first-live` 仅提供已有 Python 环境，该目录中的旧配置仍是旧和弦。预演双方固定使用新映射第一组 Fmaj9，正式 A 的六通道概率竞争使用全部六组新和弦。
 
+**质疑对方**　演出运行时，在本机另开一个 PowerShell，按发起人选一条运行。
+
+```powershell
+Set-Location -LiteralPath 'D:\sdd-sonification'
+# A 按，B 留下一颗音
+& .\.venv\Scripts\python.exe -m src.sdd.challenge --from A
+# B 按，A 留下一颗音
+& .\.venv\Scripts\python.exe -m src.sdd.challenge --from B
+```
+
+命令会显示目标声部和实际留下的频率。演出尚未发出目标声部的第一颗音时，会显示「声部未就绪」。打开多场演出时，在命令末尾加上 `--port` 和对应演出终端显示的数字。实时回放也能用同样的按钮。现场按键会随录制保存，回放及 WAV 导出会重演这个动作。
+
+从声音引擎接受按钮起，目标声部持续 15 秒。中间再按会显示「沿用原结束时间」。两人能同时按，各自按自己的时间恢复。A 的和弦遇到偶数颗音时，取中间偏低的一颗。B 的琶音在音符之间时，延续最近实际发出的音。
+
+两段 25 秒试听取自同一次双人原始录制 `duet_20261203_210438`，用当前正式音色和映射重放，截取正式演奏第 5–30 秒。两段使用相同增益。听文件第 4–7 秒的收束，以及第 19–23 秒的恢复。
+
+- A 按，留意 B 的弓拉颤音琴收在 D5（587.33 Hz），A 继续换弦。[播放 A 按](../recordings/duet_challenge/A_challenges_B.mp3)
+- B 按，留意 A 的低和弦收在 C3（130.81 Hz），B 继续走琶音。[播放 B 按](../recordings/duet_challenge/B_challenges_A.mp3)
+
+### 手机按钮
+
+两部手机和 ThinkPad 连到同一个允许设备互访的 Wi-Fi。手机网页可以在候场时先开，跨彩排和正式演出持续使用。电脑上的音乐演出仍用本节开头的原命令启动。演出窗口和网页窗口都保持运行。
+
+在另一个 PowerShell 启动网页服务。
+
+```powershell
+Set-Location -LiteralPath 'D:\sdd-sonification'
+& .\.venv\Scripts\python.exe -X utf8 -m src.sdd.challenge_web
+```
+
+多网卡时可以先查地址，再指定演出网卡。例如本次 ThinkPad 的演出网卡是 `WLAN 2`。
+
+```powershell
+Get-NetIPAddress -AddressFamily IPv4 -AddressState Preferred | Format-Table InterfaceAlias,IPAddress
+$wifi = (Get-NetIPAddress -InterfaceAlias 'WLAN 2' -AddressFamily IPv4 -AddressState Preferred).IPAddress
+& .\.venv\Scripts\python.exe -X utf8 -m src.sdd.challenge_web --bind $wifi
+```
+
+A 手机打开「给 A 的链接」，B 手机打开「给 B 的链接」。网页只有一颗按钮。按钮上的倒数是自己对对方发出的质疑，自己的声部被收住时也可以发起质疑。重新亮屏或连回 Wi-Fi 后，按钮会重读电脑计时。候场中按下，如果目标还没有声音，按钮会短暂显示「声部未就绪」。同时运行多场音乐时，可在网页启动命令后加 `--audio-port` 和对应音乐终端打印的控制端口。
+
+每次启动网页服务，使用这次终端打印的完整链接，包括地址和末尾的字符。先在两部手机打开「手机连通性检查」地址。看到「手机已连到 ThinkPad」后，再各自打开 A、B 的按钮链接。PowerShell 可用另一个检查地址。
+
+```powershell
+$health = Read-Host '粘贴网页终端本次打印的检查地址'
+Invoke-RestMethod -Uri $health -TimeoutSec 5
+```
+
+音乐窗口按 Q 停止本场音乐。网页窗口按 Ctrl+C 停止手机服务。如果网页在后台运行，也可从检查窗口按进程号停止它。
+
+```powershell
+$web = Invoke-RestMethod -Uri $health
+if ($web.service -eq 'sdd-challenge') { Stop-Process -Id $web.pid }
+```
+
+下次启动网页后使用新打印的两个链接。两场演出之间可以一直保留网页窗口，下一场声音启动后会重新连接。
+
+### 正式演出流程
+
 1. **三轮睁眼 → 闭眼。** 等 A 的滤波和分析窗就绪，通常从该路开始收样后约 32 秒。引导者按空格标记第一轮睁眼，每段建议保持 15 秒再按空格。程序用 2 秒 EEG 窗检查每段数据和六通道的睁眼基线。首演的 alpha 分离判定与预演共用 P3/P4 的 1 秒功率窗，闭眼中位数须超过睁眼中位数的 1.10 倍。
 2. **Alpha 预演。** 首演默认使用 `config/first_live.json`。先用较低的播放音量试听，再调到合适的响度。两人轮流用同一个固定低和弦，方便听出声音从闷到透亮的过程。明暗跟着当前这位后脑两路信号的强弱走，睁眼时也可能变亮。空格结束预演并开始身体校准。
 3. **咬肌与 EOG。** 初段放松下颌、自然看前方，避免刻意眨眼。随后按文字完成三轮轻咬、放松。到 ready 按 V，在 4 秒内自然眨一次，比较 CH7 峰值和本人的触发线。可重复。若连续几次低于触发线，检查 CH7 上下两片的接触和差分设置，再按 R 重采。按空格继续。A 完成后轮到 B 重复相同步骤。
 4. **演奏。** B 完成后按空格开始。先听低处连成一片的和弦（A），再听高处一颗一颗、带玻璃泛音的弓拉颤音琴（B）。两人各自的 alpha 继续改变自己声部的明暗。咬肌只改变速度，A 多一些或少一些换和弦的机会，B 的单音走快或走慢。A 眨眼，和弦在半秒内往下走再回来。B 眨眼，当下的单音短暂往下探再回来。终端报告输入状态。原 LSL 流暂停后继续发送可自动恢复，发布端被关闭重建时按 Q 后重新开一场。
 5. **停止。** 在运行程序的窗口按 Q，或用 Ctrl+C。等终端打印 `DUET STOP`。录音目录包含 `metadata.json`、`records.jsonl` 和 `live.log`。
 
-### 重放与核对
+### 用当前映射回放正式合奏，测试手机按钮
+
+用 iPhone 提供个人热点时，开启「允许其他人加入」，让 ThinkPad 和 A、B 的手机连接这个热点。如果开热点的 iPhone 同时是其中一部控制手机，在这台 iPhone 的 Safari 里直接试本次的检查地址。两个手机都能打开检查页后再开始试听。
+
+先按 Q 结束正在跑的旧回放，再在旧手机服务窗口按 Ctrl+C。连好热点后，在手机服务窗口运行以下命令。本机无线网卡名是 `WLAN 2`，启动时会读取它的新地址。
+
+```powershell
+Set-Location -LiteralPath 'D:\sdd-sonification'
+$wifi = (Get-NetIPAddress -InterfaceAlias 'WLAN 2' -AddressFamily IPv4 -AddressState Preferred).IPAddress
+& .\.venv\Scripts\python.exe -X utf8 -m src.sdd.challenge_web --bind $wifi
+```
+
+保持手机服务窗口打开。另开一个 PowerShell，从现有双人录制重算 EEG、眨眼和咬肌，用当前 `config/first_live.json` 的和弦、琶音与音色实时演奏。
+
+```powershell
+Set-Location -LiteralPath 'D:\sdd-sonification'
+$take = 'D:\sdd-first-live\recordings\duet_20261203_210438'
+& .\.venv\Scripts\python.exe -X utf8 -m src.sdd.mapping_audition --performance --duet --mode replay --remap-performance --session $take
+```
+
+看到 `DUET REMAP PREP` 时等候程序静默重算原录制的校准。出现 `DUET REMAP PLAY` 后，直接从原录制第 675.8 秒的正式合奏起点按原速播。等听到两个声部，再分别按手机的「质疑对方」。A 的手机让 B 留单音，B 的手机让 A 留单音，各持续 15 秒。按 Q 停止音乐，在网页窗口按 Ctrl+C 停止手机服务。
+
+### 按录制时的设置重放与核对
 
 沿用启动时的 `$take`，或设为已有正式录音目录。实时重放使用原时间轴，包含校准时段。按 Q 可提前结束实时播放。
 

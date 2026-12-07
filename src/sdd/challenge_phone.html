@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#101b1a">
+<title>质疑对方</title>
+<style>
+  * { box-sizing: border-box }
+  body { margin: 0; min-height: 100vh; min-height: 100dvh; display: grid;
+    place-items: center; background: #101b1a; color: #102923;
+    font-family: system-ui, "Microsoft YaHei", sans-serif }
+  button { width: min(83vw, 74vh, 26rem); aspect-ratio: 1; border-radius: 50%;
+    border: 2px solid #9ee4c4; background: #b7f2cf; color: inherit;
+    font-family: inherit; font-size: clamp(1.35rem, 6vw, 2.6rem); font-weight: 650; line-height: 1.4;
+    box-shadow: 0 0 0 .55rem #20352f; touch-action: manipulation;
+    user-select: none; -webkit-tap-highlight-color: transparent }
+  button:active:enabled { transform: scale(.98) }
+  button:disabled { opacity: 1; background: #233f36; color: #cef1dd; border-color: #587b6c }
+  button:focus-visible { outline: 4px solid white; outline-offset: 6px }
+</style>
+<button type="button" disabled>连接中</button>
+<script>
+const button = document.querySelector('button');
+const actorPath = location.pathname.replace(/\/+$/, '');
+let ticket = null, deadline = 0, lastRead = 0, notice = '', noticeUntil = 0;
+let controller = null, nextPoll = 0;
+
+function clearState() {
+  ticket = null;
+  deadline = lastRead = noticeUntil = 0;
+}
+function draw() {
+  const now = performance.now();
+  const fresh = lastRead && now - lastRead < 2500 && navigator.onLine && !document.hidden;
+  const seconds = Math.ceil((deadline - now) / 1000);
+  button.disabled = !fresh || !ticket || seconds > 0 || now < noticeUntil;
+  button.textContent = !fresh ? '连接中' : seconds > 0 ? '对方单音中 · ' + seconds + 's'
+    : now < noticeUntil ? notice : ticket ? '质疑对方' : '连接中';
+}
+function cancel() {
+  clearTimeout(nextPoll);
+  if (controller) controller.abort();
+  controller = null;
+  clearState();
+  draw();
+}
+async function sync(pressTicket = null) {
+  clearTimeout(nextPoll);
+  if (controller) controller.abort();
+  if (document.hidden || !navigator.onLine) { cancel(); return; }
+  const request = new AbortController();
+  controller = request;
+  const timeout = setTimeout(() => request.abort(), 3200);
+  try {
+    const response = await fetch(actorPath + (pressTicket ? '/press' : '/state'), {
+      method: pressTicket ? 'POST' : 'GET', cache: 'no-store', signal: request.signal,
+      headers: pressTicket ? {'X-SDD-Ticket': pressTicket} : {}
+    });
+    if (!response.ok) throw Error();
+    const state = await response.json();
+    if (request !== controller) return;
+    lastRead = performance.now();
+    deadline = lastRead + state.remaining * 1000;
+    ticket = state.ticket;
+    if (state.notice) { notice = state.notice; noticeUntil = lastRead + 1000; }
+  } catch {
+    if (request === controller) clearState();
+  } finally {
+    clearTimeout(timeout);
+    if (request === controller) {
+      controller = null;
+      draw();
+      nextPoll = setTimeout(() => sync(), 750);
+    }
+  }
+}
+button.addEventListener('click', () => {
+  draw();
+  if (button.disabled) return;
+  const current = ticket;
+  clearState();
+  draw();
+  sync(current);
+});
+function reconnect() { cancel(); sync(); }
+addEventListener('offline', cancel);
+addEventListener('online', reconnect);
+addEventListener('pagehide', cancel);
+addEventListener('pageshow', reconnect);
+document.addEventListener('visibilitychange', reconnect);
+setInterval(draw, 150);
+</script>
+</html>

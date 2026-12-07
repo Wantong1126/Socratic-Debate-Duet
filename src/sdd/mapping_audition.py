@@ -61,10 +61,17 @@ def _udp_port_available(port):
     """Check whether a localhost UDP port can be used by a new receiver."""
     try:
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
-            probe.bind(('127.0.0.1', port))
+            # sclang listens on the wildcard address. On Windows a loopback
+            # probe can succeed even though that language port is occupied.
+            probe.bind(('', port))
     except OSError:
         return False
     return True
+
+
+def audition_port_pairs():
+    for offset in range(64):
+        yield DEFAULT_AUDITION_OSC_PORT + offset * 20, DEFAULT_AUDITION_SERVER_PORT + offset * 20
 
 
 def receiver_port_candidates():
@@ -72,9 +79,7 @@ def receiver_port_candidates():
     # Keep each pair in its own small block.  This permits a fresh audition to
     # run even when an interrupted older SuperCollider process still owns the
     # default 57120/57130 pair.
-    for offset in range(64):
-        osc_port = DEFAULT_AUDITION_OSC_PORT + offset * 20
-        server_port = DEFAULT_AUDITION_SERVER_PORT + offset * 20
+    for osc_port, server_port in audition_port_pairs():
         if _udp_port_available(osc_port) and _udp_port_available(server_port):
             yield osc_port, server_port
 
@@ -731,6 +736,8 @@ def main(argv=None):
     parser.add_argument('--render-all', action='store_true')
     parser.add_argument('--performance', action='store_true', help='shared Winter performance engine')
     parser.add_argument('--duet', action='store_true', help='formal duet calibration, performance, and raw replay')
+    parser.add_argument('--remap-performance', action='store_true',
+                        help='duet replay with current settings, starting audio at the recorded performance')
     parser.add_argument('--seed', type=int, help='formal live duet selection seed (default 8)')
     parser.add_argument('--no-audio', action='store_true', help='formal duet processing and recording without SuperCollider')
     parser.add_argument('--synthetic-input', action='store_true', help='label formal live LSL input as synthetic')
@@ -746,7 +753,7 @@ def main(argv=None):
     parser.add_argument('--acquisition-output', type=Path, help='new directory for duet raw and input status records')
     parser.add_argument('--render-performance', action='store_true', help='NRT rendering of the same duet engine')
     parser.add_argument('--performance-config', type=Path,
-                        help='live duet defaults to config/first_live.json; diagnostics use config/performance.json')
+                        help='live duet and --remap-performance default to config/first_live.json')
     parser.add_argument('--performance-output', type=Path)
     parser.add_argument('--parts', choices=('A', 'B', 'duet'), default='duet')
     parser.add_argument('--compare-core', type=Path, help='saved pre-change core for identical-score comparison')
@@ -760,8 +767,10 @@ def main(argv=None):
     parser.add_argument('--check-seconds', type=float, help='per-check manual demonstration duration (default 24s)')
     parser.add_argument('--montage', type=Path, help='confirmed actual live enabled channels/electrode positions/reference/bias JSON')
     args = parser.parse_args(argv)
+    if args.remap_performance and not (args.performance and args.duet and args.mode == 'replay'):
+        parser.error('--remap-performance requires --performance --duet --mode replay')
     if args.performance_config is None:
-        profile = 'first_live.json' if args.duet and args.mode == 'live' else 'performance.json'
+        profile = 'first_live.json' if args.duet and (args.mode == 'live' or args.remap_performance) else 'performance.json'
         args.performance_config = ROOT/'config'/profile
     if args.duet:
         if (not args.performance or args.mode == 'manual' or args.parts != 'duet'
@@ -775,7 +784,7 @@ def main(argv=None):
             parser.error('duet live records to --acquisition-output')
         if args.mode == 'replay' and (not args.session or selectors or args.actions or args.seed is not None
                 or args.synthetic_input or args.duration is not None or args.acquisition_output):
-            parser.error('duet replay requires --session and uses its full timeline, bindings, and seed')
+            parser.error('duet replay requires --session and uses its recorded inputs, timing, and seed')
         if args.render_performance and args.no_audio:
             parser.error('choose realtime replay, --render-performance, or --no-audio')
         if args.duration is not None and (not np.isfinite(args.duration) or args.duration <= 0):

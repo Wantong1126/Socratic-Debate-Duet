@@ -14,6 +14,7 @@ import numpy as np
 
 from .alpha_brightness import AlphaDetector, AlphaObservation, AlphaScale, AlphaSettings, calibrate_alpha
 from .association_check import load_processing, phase_plan
+from .challenge import challenge_command
 from .duet_acquisition import ROLES, _json_samples, connect_inputs
 from .duet_calibration import EyeCalibration
 from .duet_signals import DuetSignals
@@ -65,6 +66,12 @@ class DuetPerformance:
 
     def _new_eye(self):
         return EyeCalibration(self.role, lambda: self.at, self.config['session']['max_age_seconds'])
+
+    def replay_actions(self):
+        return {'raw': self.raw, 'tick': lambda at, _: self.tick(at),
+                'operator_action': lambda at, data: self.action(at, data['key']),
+                'challenge': lambda at, data: self.sound(at, [[at, challenge_command(data['actor'])]]),
+                'stop': lambda at, _: self.stop(at)}
 
     def _record(self, kind, data):
         self.recorder.write(kind, self.at, data)
@@ -193,7 +200,7 @@ class DuetPerformance:
             elif self.eye._segment(at)['valid_windows']['alpha'] < self.eye.minimum_windows:
                 self._say(f'{self.role} 本段有效 P3/P4 窗口还未收齐。')
                 return
-            self.eye.advance(self.recorder, at)
+            self.eye.advance(self.recorder, at, prompt=self.prompt)
             if self.eye.done:
                 self._finish_eyes()
         elif key == ' ' and self.stage == 'alpha':
@@ -437,7 +444,7 @@ def _recording_version():
 
     paths = ('config/live_eeg.toml', 'src/eeg_control_session.py', 'src/eeg_control_features.py',
              'src/eeg_preprocessing.py', 'src/sdd/duet_performance.py', 'src/sdd/duet_signals.py',
-             'src/sdd/duet_audio.py',
+             'src/sdd/duet_audio.py', 'src/sdd/challenge.py',
              'src/sdd/duet_acquisition.py', 'src/sdd/duet_calibration.py', 'src/sdd/alpha_brightness.py',
              'src/sdd/association_features.py', 'src/sdd/performance.py',
              'src/sdd/winter_motives.py', 'sound/performance_winter.scd')
@@ -477,6 +484,9 @@ def live_duet(args, output):
         if audio:
             stack.callback(audio.close)
         origin = time.monotonic()
+        if audio:
+            audio.on_challenge = lambda actor: recorder.write(
+                'challenge', time.monotonic()-origin, dict(actor=actor))
         recorder.write('timeline_origin', 0., dict(host_monotonic=origin, wall_clock=time.time()))
         recorder.write('audio_health', 0., dict(state='starting' if audio else 'disabled'))
         print(f'DUET LIVE • Space advances • R retries body calibration • Q stops • {output}', flush=True)
@@ -576,6 +586,91 @@ class ReplayComparison:
                 self.first_difference = dict(recorded=row, replayed=json.loads(actual) if actual else None)
 
 
+def _wait_for_replay(audio, origin, at, keypress):
+    while True:
+        if audio:
+            audio.health()
+        if keypress() == 'q':
+            return False
+        delay = origin+at-time.monotonic() if audio else 0.
+        if delay <= 0:
+            return True
+        time.sleep(min(.005, delay))
+
+
+def _render_duet_replay(score, output, stop_at, *, start_at=0.):
+    first_sound = next((at for at, msg in score if msg[0] == 'n_setn'
+                        and msg[2].startswith('voiceFrequencies')), None)
+    preroll = .05
+    score = sorted([[at-start_at+preroll, msg] for at, msg in score], key=lambda row: row[0])
+    end = max([stop_at-start_at+preroll, *(at for at, _ in score)])+TAIL_SECONDS
+    score.append([end, ['c_set', 0, 0]])
+    play_scores({'duet': score}, {}, output, render=True, blink=True, check_signal=False,
+                rms_start=0. if first_sound is None else first_sound-start_at+preroll)
+
+
+def remap_duet(args, output, directory, metadata):
+    from .duet_audio import DuetAudio
+    from .mapping_audition import keypress
+
+    processing = load_processing(args.association_config)
+    music = load_performance_config(args.performance_config)
+    seed = metadata['seed']
+    realtime = not (args.no_audio or args.render_performance)
+    score, opening = [], []
+    origin = started_at = audio = None
+    with ExitStack() as stack:
+        recorder = stack.enter_context(SessionRecorder(
+            output, session_id='remap-'+uuid.uuid4().hex, config=processing, seed=seed,
+            code_version=_recording_version(), source=dict(mode='remap', recording=str(directory)),
+            monotonic_origin=0., wall_origin=time.time(), extra_metadata=dict(music_config=music)))
+
+        def sound(at, messages):
+            if duet.stage == 'performance':
+                if args.render_performance:
+                    score.extend(messages)
+                elif audio:
+                    audio.send(at, messages)
+                elif realtime:
+                    opening.extend(messages)
+
+        def prompt(*parts, **kwargs):
+            if audio:
+                print(*parts, **kwargs)
+
+        duet = DuetPerformance(processing, music, seed, recorder, sound=sound, prompt=prompt)
+        actions = duet.replay_actions()
+        # The rehearsal operator controls new challenges during playback.
+        del actions['challenge']
+        print(f'DUET REMAP PREP • 正在用当前配置静默重算录制中的校准 • {output}', flush=True)
+        with (directory/'records.jsonl').open(encoding='utf-8') as stream:
+            for line in stream:
+                row = json.loads(line)
+                kind, at, data = row['kind'], row['t'], row['data']
+                if kind in actions:
+                    if realtime and not _wait_for_replay(audio, origin, at, keypress):
+                        duet.stop(duet.at)
+                        print('DUET REMAP STOP • 已停止回放', flush=True)
+                        return
+                    actions[kind](at, data)
+                elif kind == 'stage' and data['stage'] == 'performance':
+                    if duet.stage != 'performance' or duet.stage_at != at:
+                        raise ValueError(f'当前配置未能在原演出起点完成双人校准，见 {output/"records.jsonl"}')
+                    started_at = at
+                    if realtime:
+                        audio = DuetAudio(output)
+                        stack.callback(audio.close)
+                        origin = time.monotonic()-at
+                        audio.send(at, opening)
+                        opening.clear()
+                        print(f'DUET REMAP PLAY • 正式合奏从录制第 {at:.1f} 秒原速播放 • Q 停止', flush=True)
+    if started_at is None or not duet.stopped:
+        raise ValueError('录制须包含完整的正式合奏起止记录')
+    if args.render_performance:
+        _render_duet_replay(score, output, duet.at, start_at=started_at)
+    print(f'DUET REMAP COMPLETE • {output}', flush=True)
+
+
 def replay_duet(args, output):
     from .duet_audio import DuetAudio
     from .mapping_audition import keypress
@@ -585,6 +680,9 @@ def replay_duet(args, output):
     version = metadata.get('duet_format')
     if version not in ('sdd-duet-1', FORMAT):
         raise ValueError('formal replay requires a --performance --duet live recording')
+    if args.remap_performance:
+        remap_duet(args, output, directory, metadata)
+        return
     output.mkdir(parents=True, exist_ok=False)
     comparison = ReplayComparison()
     score = []
@@ -601,23 +699,16 @@ def replay_duet(args, output):
                                comparison, sound=sound, prompt=lambda *_, **__: None,
                                legacy_note_log=version == 'sdd-duet-1')
         origin = time.monotonic()
-        actions = {'raw': duet.raw, 'tick': lambda at, _: duet.tick(at),
-                   'operator_action': lambda at, data: duet.action(at, data['key']),
-                   'stop': lambda at, _: duet.stop(at)}
+        actions = duet.replay_actions()
         print(f'DUET REPLAY • {directory} • Q stops realtime playback', flush=True)
         with (directory/'records.jsonl').open(encoding='utf-8') as stream:
             for line in stream:
                 row = json.loads(line)
                 kind, at = row['kind'], row['t']
                 if kind in actions:
-                    if audio:
-                        while time.monotonic()-origin < at:
-                            audio.health()
-                            if keypress() == 'q':
-                                print('DUET REPLAY STOP • playback interrupted', flush=True)
-                                return
-                            time.sleep(.005)
-                        audio.health()
+                    if audio and not _wait_for_replay(audio, origin, at, keypress):
+                        print('DUET REPLAY STOP • playback interrupted', flush=True)
+                        return
                     actions[kind](at, row['data'])
                 elif kind in comparison.kinds:
                     comparison.check(row)
@@ -630,19 +721,13 @@ def replay_duet(args, output):
     if not report['completed'] or report['mismatches']:
         raise RuntimeError(f'duet replay did not match, see {output/"verification.json"}')
     if args.render_performance:
-        first_sound = next((at for at, msg in score if msg[0] == 'n_setn'
-                            and msg[2].startswith('voiceFrequencies')), None)
-        preroll = .05
-        score = sorted([[at+preroll, msg] for at, msg in score], key=lambda row: row[0])
-        end = max([duet.at+preroll, *(at for at, _ in score)])+TAIL_SECONDS
-        score.append([end, ['c_set', 0, 0]])
-        play_scores({'duet': score}, {}, output, render=True, blink=True, check_signal=False,
-                    rms_start=0. if first_sound is None else first_sound+preroll)
+        _render_duet_replay(score, output, duet.at)
     print(f'DUET REPLAY VERIFIED • {output}', flush=True)
 
 
 def run_duet(args):
-    default = ROOT/'recordings'/('duet' if args.mode == 'live' else 'duet_replay')
+    folder = 'duet' if args.mode == 'live' else 'duet_remap' if args.remap_performance else 'duet_replay'
+    default = ROOT/'recordings'/folder
     base = args.acquisition_output if args.mode == 'live' else args.performance_output
     output = Path(base or default/(time.strftime('%Y%m%d_%H%M%S')+'_'+uuid.uuid4().hex[:6])).resolve()
     if args.mode == 'live':

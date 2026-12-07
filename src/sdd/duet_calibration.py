@@ -50,7 +50,7 @@ class EyeCalibration:
                     valid_windows={name: len(rows) for name, rows in evidence.items()},
                     evidence=evidence)
 
-    def advance(self, recorder, at):
+    def advance(self, recorder, at, *, prompt=print):
         if self.done:
             return
         self._close_segment(recorder, at)
@@ -59,8 +59,8 @@ class EyeCalibration:
             self.started = at
             recorder.write('calibration_marker', at, dict(participant_id=self.participant,
                 round=self.index // 2 + 1, condition=self.phases[self.index], action='start'))
-            print(f'CAL {self.participant} round {self.index // 2 + 1}/3: '
-                  f'{self.phases[self.index]}. Space marks the next phase.', flush=True)
+            prompt(f'CAL {self.participant} round {self.index // 2 + 1}/3: '
+                   f'{self.phases[self.index]}. Space marks the next phase.', flush=True)
 
     def _close_segment(self, recorder, at):
         if self.started is None:

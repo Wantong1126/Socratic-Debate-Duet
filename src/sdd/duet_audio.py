@@ -1,14 +1,15 @@
 """Realtime transport and process watchdog, independent of sensor quality."""
 from itertools import groupby
+from collections import deque
 import socket
 import subprocess
 import time
 
 from pythonosc.osc_bundle_builder import OscBundleBuilder
-from pythonosc.osc_message import OscMessage
-from pythonosc.osc_message_builder import OscMessageBuilder
+from pythonosc.osc_message import OscMessage, ParseError
 
 from .mapping_render import sc_atom
+from .challenge import challenge_command, osc_message
 from .performance import ROOT, sc_setup
 
 OSC_LEAD_SECONDS = .06
@@ -26,8 +27,13 @@ class DuetAudio:
         self.language = ('127.0.0.1', language)
         self.log = output/'live.log'
         self.last_ping = self.last_reply = time.monotonic()
+        self.formal_nodes = set()
+        self.buttons = {actor: deque() for actor in 'AB'}
+        self.next_button = dict.fromkeys('AB', 0.)
+        self.on_challenge = None
         script = output/'live.scd'
-        header = ('(\nvar root, definition, defDirectory, lastPing, stop, stopping=false;\n'
+        header = ('(\nvar root, definition, defDirectory, lastPing, controlPort, stop, stopping=false, deadlines;\n'
+                  'deadlines = Dictionary.new;\n'
                   f'root = {sc_atom(str(ROOT))}; defDirectory = {sc_atom(str(output))};\n')
         script.write_text(header+sc_setup(blink=True)+r'''
 s = Server(\duet, NetAddr("127.0.0.1", SERVER_PORT));
@@ -54,8 +60,29 @@ s.waitForBoot({ Routine({
     lastPing = Main.elapsedTime;
     OSCdef(\duetPing, { |msg, when, addr|
         lastPing = Main.elapsedTime;
+        controlPort = addr.port;
         if(s.serverRunning) { addr.sendMsg("/duet/pong") };
     }, "/duet/ping");
+    OSCdef(\duetDiscover, { |msg, when, addr|
+        if((addr.ip == "127.0.0.1") and: {controlPort.notNil}) {
+            addr.sendMsg("/duet/control_port", controlPort)
+        };
+    }, "/duet/discover");
+    OSCdef(\duetChallengeResult, { |msg|
+        var actor = if(msg[1] == 1000, "B", "A");
+        var finish = Main.elapsedTime + msg[6];
+        deadlines[actor] = if(msg[4] == 2, { finish.min(deadlines[actor] ? finish) }, { finish });
+        if(msg[3] > 0) {
+            NetAddr("127.0.0.1", msg[3].asInteger).sendMsg("/duet/challenge/result",
+                if(msg[1] == 1000, "A", "B"), msg[4].asInteger, msg[5])
+        };
+    }, "/winter/challenge", s.addr);
+    OSCdef(\duetReadState, { |msg, when, addr|
+        if((addr.ip == "127.0.0.1") and: {addr.port == controlPort}) {
+            NetAddr("127.0.0.1", msg[2]).sendMsg("/duet/challenge/remaining",
+                ((deadlines[msg[1].asString] ? 0) - Main.elapsedTime).max(0).asFloat);
+        }
+    }, "/duet/read_state");
     OSCdef(\duetStop, { stop.value }, "/duet/stop");
     SystemClock.sched(0.25, {
         if((Main.elapsedTime-lastPing) > 3) { "DUET_HOST_LOST".postln; stop.value };
@@ -83,29 +110,47 @@ s.waitForBoot({ Routine({
                     raise RuntimeError(f'Winter audio did not start, see {self.log}')
                 time.sleep(.05)
             self.last_reply = time.monotonic()
+            print(f'双人演出本机控制端口 {self.socket.getsockname()[1]}', flush=True)
         except BaseException:
             self.close()
             raise
 
-    @staticmethod
-    def _message(address, arguments=()):
-        builder = OscMessageBuilder(address=address)
-        for arg in arguments:
-            builder.add_arg(arg)
-        return builder.build()
-
     def health(self):
         now = time.monotonic()
         if now-self.last_ping >= .25:
-            self.socket.sendto(self._message('/duet/ping').dgram, self.language)
+            self.socket.sendto(osc_message('/duet/ping').dgram, self.language)
             self.last_ping = now
         while True:
             try:
                 payload, address = self.socket.recvfrom(2048)
             except BlockingIOError:
                 break
-            if address == self.language and OscMessage(payload).address == '/duet/pong':
+            try:
+                msg = OscMessage(payload)
+            except ParseError:
+                continue
+            if address == self.language and msg.address == '/duet/pong':
                 self.last_reply = now
+            elif msg.address == '/duet/challenge' and msg.params in (['A'], ['B']):
+                self.buttons[msg.params[0]].append(address)
+            elif msg.address == '/duet/challenge/state' and msg.params in (['A'], ['B']):
+                query = osc_message('/duet/read_state', [msg.params[0], address[1]])
+                self.socket.sendto(query.dgram, self.language)
+        # A trigger control is sampled once per audio block. Keep simultaneous
+        # requests for one voice distinct so each button gets its own reply.
+        for actor, pending in self.buttons.items():
+            if pending and now >= self.next_button[actor]:
+                address = pending.popleft()
+                command = challenge_command(actor, address[1])
+                if command[1] in self.formal_nodes:
+                    self.send(0., [[0., command]])
+                    if self.on_challenge:
+                        self.on_challenge(actor)
+                else:
+                    target = 'B' if actor == 'A' else 'A'
+                    reply = osc_message('/duet/challenge/result', [target, 0, 0.])
+                    self.socket.sendto(reply.dgram, address)
+                self.next_button[actor] = now + .012
         if self.process.poll() is not None or now-self.last_reply > 2:
             raise RuntimeError(f'Winter audio process connection lost, see {self.log}')
 
@@ -116,7 +161,9 @@ s.waitForBoot({ Routine({
         for at, rows in groupby(sorted(messages, key=lambda row: row[0]), key=lambda row: row[0]):
             bundle = OscBundleBuilder(dispatch+max(0., at-now))
             for _, command in rows:
-                bundle.add_content(self._message('/'+command[0], command[1:]))
+                if command[0] == 's_new' and command[2] in (1000, 1001):
+                    self.formal_nodes.add(command[2])
+                bundle.add_content(osc_message('/'+command[0], command[1:]))
             self.socket.sendto(bundle.build().dgram, ('127.0.0.1', self.server))
 
     def close(self):
@@ -125,10 +172,10 @@ s.waitForBoot({ Routine({
         try:
             if self.process is not None and self.process.poll() is None:
                 try:
-                    self.socket.sendto(self._message('/duet/stop').dgram, self.language)
+                    self.socket.sendto(osc_message('/duet/stop').dgram, self.language)
                     self.process.wait(timeout=3)
                 except (OSError, subprocess.TimeoutExpired):
-                    self.socket.sendto(self._message('/quit').dgram, ('127.0.0.1', self.server))
+                    self.socket.sendto(osc_message('/quit').dgram, ('127.0.0.1', self.server))
                     _terminate_receiver(self.process)
         finally:
             self.socket.close()
