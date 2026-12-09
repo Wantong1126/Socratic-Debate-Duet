@@ -753,7 +753,7 @@ def main(argv=None):
     parser.add_argument('--acquisition-output', type=Path, help='new directory for duet raw and input status records')
     parser.add_argument('--render-performance', action='store_true', help='NRT rendering of the same duet engine')
     parser.add_argument('--performance-config', type=Path,
-                        help='live duet and --remap-performance default to config/first_live.json')
+                        help='defaults to config/performance.json for all current performance modes')
     parser.add_argument('--performance-output', type=Path)
     parser.add_argument('--parts', choices=('A', 'B', 'duet'), default='duet')
     parser.add_argument('--compare-core', type=Path, help='saved pre-change core for identical-score comparison')
@@ -770,8 +770,7 @@ def main(argv=None):
     if args.remap_performance and not (args.performance and args.duet and args.mode == 'replay'):
         parser.error('--remap-performance requires --performance --duet --mode replay')
     if args.performance_config is None:
-        profile = 'first_live.json' if args.duet and (args.mode == 'live' or args.remap_performance) else 'performance.json'
-        args.performance_config = ROOT/'config'/profile
+        args.performance_config = ROOT/'config/performance.json'
     if args.duet:
         if (not args.performance or args.mode == 'manual' or args.parts != 'duet'
                 or args.acquire_only or args.calibrate_participant or args.blink_acceptance

@@ -157,7 +157,7 @@ def capture(output):
         assert source.read_bytes() == (ROOT/'sound/performance_winter.scd').read_bytes(), 'Baseline already captured; use --finish'
     source.write_bytes((ROOT/'sound/performance_winter.scd').read_bytes())
     (output/'original_performance.py').write_bytes((ROOT/'src/sdd/performance.py').read_bytes())
-    config = load_performance_config(ROOT/'config/first_live.json')
+    config = load_performance_config(ROOT/'config/performance.json')
     write_json(output/'original_config.json', config)
     score, events = comparison_score(config)
     write_json(output/'events.json', events)
@@ -219,7 +219,7 @@ def finish(output):
     # work changes the live profile. New cleanup comparisons have their own
     # script and output directory.
     saved_config = output/'final_config.json'
-    config = load_performance_config(saved_config if saved_config.exists() else ROOT/'config/first_live.json')
+    config = load_performance_config(saved_config if saved_config.exists() else ROOT/'config/performance.json')
     source = output/'final_performance_winter.scd'
     if not source.exists():
         source.write_bytes((ROOT/'sound/performance_winter.scd').read_bytes())

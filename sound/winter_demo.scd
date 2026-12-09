@@ -4,7 +4,7 @@
 (
 var dir = thisProcess.nowExecutingPath.dirname;
 var configDir = dir.dirname +/+ "config";
-var profile = (configDir +/+ "first_live.json").parseJSONFile;
+var profile = (configDir +/+ "performance.json").parseJSONFile;
 var cfg = Dictionary.new.putAll((configDir +/+ profile["winter_sound"]).parseJSONFile, profile);
 var settings = cfg["motive_arp"], chord = cfg["groups_A"][0].collect(_.asInteger);
 var ground = cfg["roles"]["A"], melody = cfg["roles"]["B"];

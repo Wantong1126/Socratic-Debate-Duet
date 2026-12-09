@@ -28,6 +28,7 @@ def archived_sequential_config():
     """Playback contract for sessions recorded before the regional score."""
     config = load_performance_config()
     del config['motive_arp']
+    config['alpha_brightness_mode'] = 'two_state_preview'
     config['blink'].pop('b_minimum_note_age_seconds', None)
     config.update(note_interval_seconds=1.4, note_crossfade_seconds=.04, master_energy=.55,
                   note_envelope=dict(attack_limit_seconds=.35, release_limit_seconds=2.2, release_ratio=2.5))
@@ -65,7 +66,7 @@ class PerformanceTests(unittest.TestCase):
         self.assertEqual(self.engine.states['B'].pending_target, {})
 
     def test_a_delay_control_is_independent_of_reverb_and_output(self):
-        config = load_performance_config(Path(__file__).resolve().parents[1]/'config/first_live.json')
+        config = load_performance_config(Path(__file__).resolve().parents[1]/'config/performance.json')
         message = PerformanceEngine(config).start_voice('A', 0)[1]
         controls = dict(zip(message[5::2], message[6::2]))
         self.assertEqual(controls['delayMix'], 0)
@@ -142,7 +143,7 @@ class PerformanceTests(unittest.TestCase):
 class BowedVibraphoneTests(unittest.TestCase):
     def test_selected_source_changes_only_b_and_keeps_its_existing_controls(self):
         root = Path(__file__).resolve().parents[1]
-        selected = load_performance_config(root/'config/first_live.json')
+        selected = load_performance_config(root/'config/performance.json')
         previous = copy.deepcopy(selected)
         previous['roles']['B']['timbre'] = 'woodwind'
         before, after = PerformanceEngine(previous), PerformanceEngine(selected)
@@ -486,7 +487,7 @@ class EnergySelectionTests(unittest.TestCase):
             'P4': ('A7sus4(add13)', [45, 50, 55, 64, 66]),
         }
         root = Path(__file__).resolve().parents[1]
-        for profile in ('performance.json', 'first_live.json'):
+        for profile in ('performance.json',):
             config = load_performance_config(root/'config'/profile)
             engine = PerformanceEngine(config, selection_seed=8)
             for index, channel in enumerate(ROLES[:6]):
@@ -568,7 +569,7 @@ class EnergySelectionTests(unittest.TestCase):
         self.assertIsNone(engine.states['A'].group)
 
     def test_a_same_selection_records_decision_without_retrigger_and_accepts_brightness(self):
-        config = load_performance_config(Path(__file__).resolve().parents[1]/'config/first_live.json')
+        config = load_performance_config(Path(__file__).resolve().parents[1]/'config/performance.json')
         engine = PerformanceEngine(config, selection_seed=8)
         only_c4 = [False, False, False, True, False, False]
         first, _ = engine.select_group('A', energy=[0]*6, valid=only_c4, at=0)

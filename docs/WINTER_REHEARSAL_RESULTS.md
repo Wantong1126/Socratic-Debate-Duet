@@ -4,7 +4,7 @@
 
 ## 实际路径
 
-双人 live 与 `--remap-performance` 默认读取 `first_live.json`。加载器先读其中引用的 `winter_sound.json`，再用入口文件的同名顶层键覆盖。覆盖是整块替换，例如 `alpha_association` 整块覆盖。常规试听默认读 `performance.json`。两个入口的和弦、句型和这轮修复共用同一文件，现场入口另有连续亮度、一秒 alpha 窗口和个人校准参数。普通录制回放读 metadata 保存的完整配置。`D:\sdd-first-live` 为这轮提供旧原始录制，当前命令从 `D:\sdd-sonification` 导入代码。
+现场、彩排试听与 `--remap-performance` 统一读取 `performance.json`。加载器先读其中引用的 `winter_sound.json`，再用入口文件的同名顶层键覆盖。覆盖是整块替换，例如 `alpha_association` 整块覆盖。连续明暗、一秒 alpha 窗口和个人校准沿用当前现场设置。普通录制回放读 metadata 保存的完整配置。`D:\sdd-first-live` 为这轮提供旧原始录制，当前命令从 `D:\sdd-sonification` 导入代码。
 
 | 文件 | 在本次彩排里做什么 |
 |---|---|

@@ -67,7 +67,7 @@ def main():
         output.mkdir(parents=True, exist_ok=False)
         (output/'before.scd').write_bytes((ROOT/'sound/performance_winter.scd').read_bytes())
         (output/'before_performance.py').write_bytes((ROOT/'src/sdd/performance.py').read_bytes())
-        config = load_performance_config(ROOT/'config/first_live.json')
+        config = load_performance_config(ROOT/'config/performance.json')
         score, events = comparison_score(config)
         write_json(output/'before_config.json', config)
         write_json(output/'before_score.json', score)
@@ -77,7 +77,7 @@ def main():
     before = output/'before.scd'
     old_config = load_performance_config(output/'before_config.json')
     old_score = json.loads((output/'before_score.json').read_text(encoding='utf-8'))
-    config = load_performance_config(ROOT/'config/first_live.json')
+    config = load_performance_config(ROOT/'config/performance.json')
     after = output/'after.scd'
     after.write_bytes((ROOT/'sound/performance_winter.scd').read_bytes())
     write_json(output/'after_config.json', config)

@@ -27,7 +27,7 @@
 
 ## 入口和文件
 
-- 双人现场和带 `--remap-performance` 的回放默认读取 `first_live.json`。常规试听读取 `performance.json`。两个入口共用和弦表、六种弹法、速度与声音参数，个人校准单独配置。[共用声音配置](../config/winter_sound.json)
+- 现场、彩排和带 `--remap-performance` 的回放统一读取 `performance.json`，它引用 `winter_sound.json` 的当前音乐规则，并保存统一的连续明暗与校准设置。[共用声音配置](../config/winter_sound.json)
 - 正式演奏由 Python 按录制或现场时间安排音符。现场按时间戳发给合成器，WAV 导出用同一批指令。SuperCollider 独立演示使用同一份参数，自动测试逐音核对两种时钟。[正式琶音时钟](../src/sdd/winter_motives.py) · [独立演示时钟](../sound/winter_arp.scd)
 - 当前双人合奏只建立 `winterGround`、`winterBowedArp` 两个乐器。延迟与混响在各自乐器里产生。弓拉颤音琴的三份采样按实测根音移调。[当前合成器](../sound/performance_winter.scd) · [采样指纹](../sound/samples/bowed_vibraphone/manifest.json)
 - 普通回放按录制保存的配置选版本。旧逐音、旧分区乐谱和上一版 Winter 琶音走历史入口。独立演示可在 SuperCollider 打开 `winter_demo.scd`，按 Ctrl+Enter 播放。[历史合成器](../sound/old/performance_winter.scd) · [当前独立演示](../sound/winter_demo.scd)

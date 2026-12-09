@@ -15,7 +15,7 @@ from src.sdd.performance import PerformanceEngine, load_performance_config
 class DuetCalibrationIntegrationTests(unittest.TestCase):
     def test_continuous_alpha_reaches_the_preview_and_only_its_own_formal_voice(self):
         root = Path(__file__).resolve().parents[1]
-        music = load_performance_config(root/'config/first_live.json')
+        music = load_performance_config(root/'config/performance.json')
         duet = DuetPerformance(load_processing(root/'config/association_check.json'), music,
                                8, ReplayComparison(), sound=lambda *_: None, prompt=lambda *_, **__: None)
         for role in 'AB':
@@ -56,7 +56,7 @@ class DuetCalibrationIntegrationTests(unittest.TestCase):
 
     def test_only_latest_a_colour_waits_for_drift_while_b_keeps_changing(self):
         root = Path(__file__).resolve().parents[1]
-        music = load_performance_config(root/'config/first_live.json')
+        music = load_performance_config(root/'config/performance.json')
         engine = PerformanceEngine(music)
         engine.set_performance(True, 0.)
         engine.emit_voicing('A', 1.)
@@ -70,7 +70,7 @@ class DuetCalibrationIntegrationTests(unittest.TestCase):
 
     def test_tremble_exposes_a_new_notes_attack_and_returns_before_the_fastest_next_note(self):
         root = Path(__file__).resolve().parents[1]
-        music = load_performance_config(root/'config/first_live.json')
+        music = load_performance_config(root/'config/performance.json')
         del music['motive_arp']  # Archived sequential notes defer the next strike for the blink.
         music.update(note_interval_seconds=1.4,
                      note_envelope=dict(attack_limit_seconds=.16, release_limit_seconds=.75, release_ratio=.95))
@@ -91,7 +91,7 @@ class DuetCalibrationIntegrationTests(unittest.TestCase):
     def test_first_live_eog_tuning_is_local_to_a_and_recomputed_from_rest(self):
         root = Path(__file__).resolve().parents[1]
         config = load_processing(root/'config/association_check.json')
-        music = load_performance_config(root/'config/first_live.json')
+        music = load_performance_config(root/'config/performance.json')
         duet = DuetPerformance(config, music, 8, ReplayComparison(), sound=lambda *_: None)
         # Give both roles identical input so only the configured sensitivity differs.
         baseline = np.tile([-20., -10., 0., 10., 20.], 500)
@@ -114,7 +114,7 @@ class DuetCalibrationIntegrationTests(unittest.TestCase):
                 load_performance_config(), 8, recorder, sound=lambda *_: None, legacy_note_log=legacy)
             duet.music_scheduler.start(1.)
             duet.at = 1.
-            quality = {r: dict(energy=[1.]*6, eeg=dict.fromkeys(ROLES[:6], ''), amount=0., blink='')
+            quality = {r: dict(energy=[1.]*6, eeg=dict.fromkeys(ROLES[:6], ''), amount=0., blink='', alpha='pending')
                        for r in 'AB'}
             duet._advance_music(quality)
             duet._advance_music(quality)
@@ -125,7 +125,7 @@ class DuetCalibrationIntegrationTests(unittest.TestCase):
     def test_first_live_uses_preview_separation_and_still_requires_each_eye_segment(self):
         root = Path(__file__).resolve().parents[1]
         config = load_processing(root/'config/association_check.json')
-        music = load_performance_config(root/'config/first_live.json')
+        music = load_performance_config(root/'config/performance.json')
         for closed_power, missing_windows, expected in (
                 (18.5, False, 'alpha'), (10.5, False, 'eyes'), (18.5, True, 'eyes')):
             with self.subTest(closed_power=closed_power, missing_windows=missing_windows):

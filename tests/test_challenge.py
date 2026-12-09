@@ -20,7 +20,7 @@ class ChallengeTests(unittest.TestCase):
         except RuntimeError as exc:
             self.skipTest(str(exc))
 
-        engine = PerformanceEngine(load_performance_config(ROOT/'config/first_live.json'))
+        engine = PerformanceEngine(load_performance_config(ROOT/'config/performance.json'))
         score = [engine.start_voice(role, .02, silent_start=True) for role in 'AB']
 
         def press(at, actor):

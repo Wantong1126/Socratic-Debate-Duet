@@ -27,7 +27,7 @@ def load_performance_config(*args, **kwargs):
 
 class MorphingArpTests(unittest.TestCase):
     def setUp(self):
-        self.config = load_performance_config(ROOT/'config/first_live.json')
+        self.config = load_performance_config(ROOT/'config/performance.json')
 
     def test_six_styles_follow_the_sounding_a_chord_and_drift_while_held(self):
         counts = []
@@ -234,7 +234,7 @@ class MorphingArpTests(unittest.TestCase):
 
 class ArchivedWinterMotiveTests(unittest.TestCase):
     def setUp(self):
-        self.config = load_performance_config(ROOT/'config/first_live.json')
+        self.config = load_performance_config(ROOT/'config/performance.json')
         del self.config['motive_arp']
         self.config.update(note_interval_seconds=1.4, note_crossfade_seconds=.04, master_energy=.55,
                            note_envelope=dict(attack_limit_seconds=.16, release_limit_seconds=.75, release_ratio=.95))

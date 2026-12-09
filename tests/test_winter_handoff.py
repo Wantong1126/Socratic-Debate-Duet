@@ -1,11 +1,27 @@
 import unittest
+from unittest.mock import patch
 
-from src.sdd.performance import PerformanceEngine, PerformanceScheduler, load_performance_config
+from src.sdd.performance import ROOT, PerformanceEngine, PerformanceScheduler, load_performance_config
+from src.sdd.mapping_audition import main
 
 
 class WinterHandoffTests(unittest.TestCase):
     def setUp(self):
         self.config = load_performance_config()
+
+    def test_live_and_rehearsal_use_the_single_current_profile(self):
+        cases = [
+            ['--mode', 'live', '--stream-name-a', 'participant_B', '--stream-name-b', 'participant_A',
+             '--confirm-live-hardware'],
+            ['--mode', 'replay', '--remap-performance', '--session', 'saved_take'],
+        ]
+        for arguments in cases:
+            with self.subTest(arguments=arguments), patch('src.sdd.duet_performance.run_duet') as run:
+                main(['--performance', '--duet', *arguments])
+                self.assertEqual(run.call_args.args[0].performance_config, ROOT/'config/performance.json')
+        self.assertEqual(self.config['alpha_brightness_mode'], 'continuous')
+        self.assertEqual(self.config['alpha_association']['power_window_seconds'], 1.)
+        self.assertEqual(self.config['motive_arp']['phrase_selection'], 'highest_at_bar')
 
     def test_boundary_samples_latest_energy_and_commits_chord_before_note(self):
         scheduler = PerformanceScheduler(self.config)

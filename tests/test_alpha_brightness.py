@@ -127,6 +127,8 @@ class AlphaBrightnessTests(unittest.TestCase):
         samples = posterior_signal(times, np.where(strong, 18, weak))
         self.live_config['analysis'].update(warmup_seconds=.1, baseline_seconds=2.)
         config = load_performance_config()
+        # This fixture exercises the archived quarter-second association protocol.
+        config['alpha_association']['power_window_seconds'] = .25
         with tempfile.TemporaryDirectory() as root:
             path = Path(root)/'fixture'
             with SessionRecorder(path, session_id='synthetic', config=self.live_config, code_version={},
