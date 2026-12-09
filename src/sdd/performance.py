@@ -53,13 +53,44 @@ def drift_route(chord):
     return [original, first, below(first), first, original]
 
 
+def speed_bounds(config, role):
+    arp = config.get('motive_arp', {})
+    if role == 'B' and arp.get('version') == 2:
+        rate = arp['bpm']/60
+        return rate*arp['jaw_floor_ratio'], rate  # beats per second
+    if role == 'B':
+        return config['speed'].get('B', (1.25, 5.))  # archived notes per second
+    return config['speed'][role]
+
+
 def load_performance_config(path=ROOT/'config/performance.json'):
-    c = json.loads(Path(path).read_text(encoding='utf-8'))
+    path = Path(path)
+    c = json.loads(path.read_text(encoding='utf-8'))
+    sound_file = c.pop('winter_sound', None)
+    if sound_file:
+        # Store the resolved values in the take so later edits cannot change a normal replay.
+        c = {**json.loads((path.parent/sound_file).read_text(encoding='utf-8')), **c}
     if 'motive_arp' in c:
         arp = c['motive_arp']
+        if arp.get('version', 1) not in (1, 2):
+            raise ValueError('unknown Winter arp version')
+        if arp.get('version') == 2:
+            if not 0 < arp['jaw_floor_ratio'] <= 1 or not 0 < arp['min_gap_beats'] <= 1:
+                raise ValueError('invalid relaxed tempo or minimum attack spacing')
+            patterns = arp['patterns']
+            if [p['channel'] for p in patterns] != ['F3', 'F4', 'C3', 'C4', 'P3', 'P4']:
+                raise ValueError('Winter needs six patterns in EEG channel order')
+            for p in patterns:
+                low, high = p['register']
+                if (not 0 <= low <= high <= 127 or not p['step_beats']
+                        or any(not 0 < step <= 16 for step in p['step_beats'])
+                        or not 0 < p['density'] <= 1 or not 0 < p['hold'] <= 1):
+                    raise ValueError(f"invalid register, rhythm or articulation for {p['channel']}")
         if (not 30 <= arp['bpm'] <= 180 or not 1 <= arp['morph_seconds'] <= 120
                 or type(arp['seed']) is not int):
             raise ValueError('arp needs 30..180 BPM, a 1..120 second morph and an integer seed')
+        if arp.get('phrase_selection', 'morph') not in ('morph', 'highest_at_bar'):
+            raise ValueError('unknown B phrase selection')
         c['groups_B'] = c['groups_A']
     elif 'motive_score' in c:
         score = c['motive_score']
@@ -75,6 +106,10 @@ def load_performance_config(path=ROOT/'config/performance.json'):
     if c['roles']['B'].get('timbre', 'winter') not in ('woodwind', 'winter', 'bowed_vibraphone'):
         raise ValueError('unknown B timbre')
     c.setdefault('speed', {'A': [.125, .5], 'B': [1.25, 5.], 'smoothing_seconds': .25})
+    if c.get('chord_update', 'immediate') not in ('immediate', 'b_bar'):
+        raise ValueError('unknown chord update boundary')
+    if c.get('a_blink_voicing', 'fold') not in ('fold', 'bass_only'):
+        raise ValueError('unknown A blink voicing')
     energy_probabilities([0.]*6, [False]*6, c['selection_beta'])
     limits = c['frequency_range_hz']
     if len(limits) != 2 or not 40 <= limits[0] < limits[1] <= 2000:
@@ -100,17 +135,21 @@ def load_performance_config(path=ROOT/'config/performance.json'):
             raise ValueError('EOG settings require a duet role and enter_mad/exit_mad')
         if not 0 <= bounds['exit_mad'] < bounds['enter_mad'] < math.inf:
             raise ValueError('EOG entry multiplier must be finite and exceed the exit multiplier')
-    for name in ('note_interval_seconds', 'chord_crossfade_seconds', 'note_crossfade_seconds'):
+    current = c.get('motive_arp', {}).get('version') == 2
+    times = ['chord_crossfade_seconds']
+    if not current:
+        times += ['note_interval_seconds', 'note_crossfade_seconds']
+        envelope = c['note_envelope'] = {**B_ENVELOPE_DEFAULTS, **c.get('note_envelope', {})}
+        for name, limit in B_ENVELOPE_DEFAULTS.items():
+            if not 0 < envelope[name] <= limit:
+                raise ValueError(f'B {name} must be positive and at most {limit}')
+    for name in times:
         if not math.isfinite(c[name]) or c[name] <= 0:
             raise ValueError('music times must be finite and positive')
-    envelope = c['note_envelope'] = {**B_ENVELOPE_DEFAULTS, **c.get('note_envelope', {})}
-    for name, limit in B_ENVELOPE_DEFAULTS.items():
-        if not 0 < envelope[name] <= limit:
-            raise ValueError(f'B {name} must be positive and at most {limit}')
     if not math.isfinite(c['resonance_q']) or not .7 <= c['resonance_q'] <= 2:
         raise ValueError('resonance Q must stay within 0.7..2')
     for role in ('A', 'B'):
-        low, high = c['speed'][role]
+        low, high = speed_bounds(c, role)
         if not all(math.isfinite(value) for value in (low, high)) or not 0 < low <= high <= (0.5 if role == 'A' else 5):
             raise ValueError('speed rates exceed the voice lifetime budget')
         if not 500 <= c['roles'][role]['cutoff_hz'] <= 7500:
@@ -140,12 +179,14 @@ def load_performance_config(path=ROOT/'config/performance.json'):
     if not math.isfinite(c['speed']['smoothing_seconds']) or c['speed']['smoothing_seconds'] <= 0:
         raise ValueError('speed smoothing must be positive')
     blink = c['blink'] = {**BLINK_DEFAULTS, **c.get('blink', {})}
+    if 'b_return_seconds' in blink and not 0 < blink['b_return_seconds'] <= .2:
+        raise ValueError('B needs a short audible return before the melody resumes')
     if not (0 < blink['a_attack_seconds'] <= DRIFT_STEP_SECONDS/2
             and 0 < blink['b_crossfade_seconds'] < blink['b_duration_seconds']/2 <= .1):
         raise ValueError('blink envelopes must fit their gesture times')
     minimum_note_age = blink.get('b_minimum_note_age_seconds', 0)
-    fastest_interval = 1/c['speed']['B'][1]
-    if not 0 <= minimum_note_age <= fastest_interval-blink['b_duration_seconds']+1e-9:
+    max_age = .2 if current else 1/speed_bounds(c, 'B')[1]-blink['b_duration_seconds']
+    if not 0 <= minimum_note_age <= max_age+1e-9:
         raise ValueError('B note onset and tremble must fit its fastest note interval')
     return c
 
@@ -201,19 +242,22 @@ class RateClock:
         self.at = None
         self.phase = 0.0
 
-    def tick(self, at, target):
+    def tick(self, at, target, *, pulse=True):
         if not math.isfinite(at) or (self.at is not None and at < self.at):
             raise ValueError('clock must be finite and monotonic')
         if not math.isfinite(target) or target <= 0:
             raise ValueError('rate must be finite and positive')
         if self.at is None:
             self.at, self.rate = at, target
-            return True
+            return pulse
         elapsed = at-self.at
         self.at = at
         decay = math.exp(-elapsed/self.smoothing)
-        self.phase += target*elapsed + (self.rate-target)*self.smoothing*(1-decay)
+        if pulse:
+            self.phase += target*elapsed + (self.rate-target)*self.smoothing*(1-decay)
         self.rate = target + (self.rate-target)*decay
+        if not pulse:
+            return False
         due = self.phase >= 1-1e-9
         if due:
             self.phase = self.phase % 1 if elapsed <= .5 else 0.0
@@ -226,8 +270,9 @@ class PerformanceScheduler:
     """Three independent clocks; input refresh never emits or resets a note."""
     def __init__(self, config, seed=8):
         self.engine = PerformanceEngine(config, selection_seed=seed)
-        self.clocks = {role: RateClock(config['speed'][role][0], config['speed']['smoothing_seconds'])
-                       for role in ('A', 'B')}
+        self.bounds = {role: speed_bounds(config, role) for role in ('A', 'B')}
+        self.clocks = {role: RateClock(low, config['speed']['smoothing_seconds'])
+                       for role, (low, _) in self.bounds.items()}
         self.jaw = {'A': 0.0, 'B': 0.0}
         self.inputs = {}
         self.probability_at = {'A': -math.inf, 'B': -math.inf}
@@ -285,6 +330,7 @@ class PerformanceScheduler:
                 self.probability_at[role] = -math.inf
                 if role == 'A' and modes[role] != 'normal':
                     state.pending_target.clear()
+                    self.engine.pending_a_group = None
                 if role == 'B' and modes[role] != 'normal':
                     self.group_at = None
         self.mode = modes
@@ -314,7 +360,10 @@ class PerformanceScheduler:
             if mode in ('muted', 'waiting') or (role == 'A' and mode == 'hold'):
                 if role == 'B' and self.engine.motives:
                     transport = self.engine.motives
-                    transport.advance(at, transport.rate)
+                    if self.engine.winter_v2:
+                        transport.advance(at, transport.rate, allow_attack=False)
+                    else:
+                        transport.advance(at, transport.rate)
                 clock.suspend()
                 continue
             energy, valid, jaw, _ = self.inputs[role]
@@ -324,7 +373,7 @@ class PerformanceScheduler:
                 self.probability_at[role] = at
             if mode == 'normal' and not any(valid) and state.group is None:
                 continue
-            low, high = self.engine.config['speed'][role]
+            low, high = self.bounds[role]
             if mode == 'normal' and jaw is not None:
                 self.jaw[role] = jaw
             target = (state.speed if mode == 'hold' else low+(high-low)*self.jaw[role])
@@ -332,12 +381,17 @@ class PerformanceScheduler:
                 clock.rate = target
             elif self.formal and jaw is None and state.group is not None:
                 target = clock.rate
-            due = clock.tick(at, target)
+            rhythmic_b = role == 'B' and self.engine.winter_v2
+            due = clock.tick(at, target, pulse=not rhythmic_b)
             if role == 'A' and self.engine.drift:
                 state.pending_target['speed'] = clock.rate
             else:
                 state.speed = clock.rate
             select = due if role == 'A' else (self.group_at is None or at >= self.group_at-1e-9)
+            if role == 'B' and self.engine.arp and self.engine.motives.exclusive:
+                select = self.engine.motives.boundary_due(at, clock.rate)
+                # Sample the latest available energy at the musical boundary.
+                state.features['energy'], state.features['valid'] = energy, valid
             if select and mode == 'normal':
                 selected, decision = self.engine.select_group(role, at=at,
                     energy=state.features['energy'], valid=state.features['valid'])
@@ -346,12 +400,25 @@ class PerformanceScheduler:
                 if role == 'B':
                     self.group_at = at+5 if self.group_at is None or at-self.group_at > .5 else self.group_at+5
             if role == 'B':
-                notes = self.engine.play_b_note(at, due, speed_ratio=clock.rate/low)
+                notes = (self.engine.play_motive(at, clock.rate) if rhythmic_b else
+                         self.engine.play_b_note(at, due, speed_ratio=clock.rate/low))
                 if self.formal and notes and self.b_muted:
                     messages.append([at, ['n_set', self.engine.node('B'), 'sensorMuted', 0]])
                     self.b_muted = False
                 messages += notes
         return messages + self.engine.advance_blinks(at)
+
+
+def voice_definitions(config):
+    bowed = config['roles']['B'].get('timbre') == 'bowed_vibraphone'
+    if config.get('motive_arp', {}).get('version') == 2:
+        return {'A': 'winterGround', 'B': 'winterBowedArp' if bowed else 'winterArp'}
+    name = 'performanceFieldB' + ('BowedVibraphone' if bowed else '')
+    if 'motive_arp' in config:
+        name += 'Arp'
+    elif 'motive_score' in config:
+        name += 'Regional'
+    return {'A': 'performanceFieldA', 'B': name}
 
 
 class PerformanceEngine:
@@ -366,13 +433,18 @@ class PerformanceEngine:
         self.states = {role: ParticipantState(role, group=None if self._selection_rng else 0,
                                               brightness=.5 if self.continuous_alpha else 'normal')
                        for role in ('A', 'B')}
-        self.states['B'].speed = 1/config['note_interval_seconds']
         self.motives = (MotiveTransport(config['motive_score'], self.states['B'].group)
                         if 'motive_score' in config else None)
         self.arp = config.get('motive_arp')
+        self.winter_v2 = bool(self.arp and self.arp.get('version') == 2)
+        self.states['B'].speed = self.arp['bpm']/60 if self.winter_v2 else 1/config['note_interval_seconds']
         if self.arp:
+            seed = self.arp['seed'] if self.winter_v2 else self.arp['seed'] + (selection_seed or 0)
             self.motives = MorphingArp(self.arp, config['groups_A'], self.states['B'].group,
-                                       self.arp['seed'] + (selection_seed or 0), config['frequency_range_hz'])
+                                       seed, config['frequency_range_hz'])
+        self.pending_a_group = None
+        self.phrase_epoch = 0
+        self.b_context = None
         self.last_b_chord = None
         self.last_time = -1.0
         self.performance_since = math.inf
@@ -384,6 +456,9 @@ class PerformanceEngine:
         self.last_b_note = None
         self.last_b_interval = None
         self.last_b_hold = None
+        self.b_glide_origin = None
+        self.b_glide_paused = 0.
+        self.b_held_until = -math.inf
         self.b_slot = -1
         self.arp_slots = [-1, -1]
         self.silent_starts = set()
@@ -404,12 +479,50 @@ class PerformanceEngine:
         return notes if role == 'A' else [notes[state.note_position % len(notes)]]
 
     def start_voice(self, role, at, *, alpha_association=False, audible=True, silent_start=False):
+        if not self.winter_v2:
+            return self._start_archived_voice(role, at, alpha_association, audible, silent_start)
         config = self.config
-        definition = 'performanceField'+role
-        if role == 'B' and config['roles']['B'].get('timbre') == 'bowed_vibraphone':
-            definition += 'BowedVibraphone'
+        patch = config['roles'][role]
+        name = voice_definitions(config)[role]
+        message = ['s_new', name, self.node(role), 0, 0, 'transportAlive', int(audible),
+                   'outputTrim', patch.get('output_trim', config['output_trim']),
+                   'cutoffHz', patch['cutoff_hz'], 'resonanceQ', patch.get('resonance_q', config['resonance_q']),
+                   'reverbMix', patch['reverb_mix'], 'reverbTime', patch['reverb_seconds']]
+        if 'role_peak_limit' in config:
+            message += ['rolePeakLimit', config['role_peak_limit']]
+        if 'delay_mix' in patch:
+            message += ['delayMix', patch['delay_mix']]
+        for key, (control, _, _) in ROLE_PATCH_CONTROLS.items():
+            if key in patch:
+                message += [control, patch[key]]
+        if role == 'A':
+            message += ['chordAttack', patch['attack_seconds'], 'chordRelease', patch['release_seconds'],
+                        'voicingCrossfade', config['chord_crossfade_seconds'], 'liminalMix', 1,
+                        'normalizeChord', int(patch.get('normalize_chord', False))]
+        else:
+            self.b_slot, self.arp_slots = -1, [-1, -1]
+            if patch.get('timbre') == 'woodwind':
+                message += ['woodwind', 1]
+        if self.continuous_alpha:
+            message += ['continuousBrightness', 1]
+        if 'preview_harmonic_tilt' in config:
+            message += ['previewHarmonicTilt', config['preview_harmonic_tilt']]
+        if alpha_association:
+            message += ['associationBrightness', 1]
+        if role == 'A' and (alpha_association or silent_start):
+            message += ['voicingBank', self.states[role].bank]
+        if silent_start:
+            if role == 'A':
+                self.silent_starts.add(role)
+                message += ['chordEnabled', 0]
+            else:
+                message += ['sensorMuted', 1]
+        return [at, message]
+
+    def _start_archived_voice(self, role, at, alpha_association, audible, silent_start):
+        config = self.config
+        definition = voice_definitions(config)[role]
         if role == 'B' and self.motives:
-            definition += 'Arp' if self.arp else 'Regional'
             self.b_slot = -1
             self.arp_slots = [-1, -1]
         message = ['s_new', definition, self.node(role), 0, 0,
@@ -482,10 +595,12 @@ class PerformanceEngine:
         if drift_focus is not None:
             step = ['driftStep', 1, 'driftAttack', self.config['blink']['a_attack_seconds'],
                     'driftFocus', int(drift_focus)]
-            if drift_lowest and 'note_envelope' in self.config:
+            if drift_lowest and (self.winter_v2 or 'note_envelope' in self.config):
                 step += ['driftLowest', 1]
         if role == 'B' and 'note_envelope' in self.config:
             step += ['noteInterval', self.last_b_interval]
+        if self.winter_v2 and role == 'A':
+            step += ['chordTrigger', 1]
         if role == 'A' and role in self.silent_starts:
             step += ['chordEnabled', 1]
             self.silent_starts.remove(role)
@@ -496,12 +611,16 @@ class PerformanceEngine:
                 [at, ['n_set', node, 'voicingBank', state.bank, *step,
                       'noteTrigger', int(role == 'B')]]]
 
-    def set_group(self, role, group, at):
+    def set_group(self, role, group, at, *, commit=False):
         self.node(role)
         if isinstance(group, bool) or not isinstance(group, int) or not 0 <= group < 6:
             raise ValueError('group index must be 0..5')
         state = self.states[role]
         messages = []
+        if (role == 'A' and self.config.get('chord_update') == 'b_bar'
+                and self.last_a_chord is not None and not commit):
+            self.pending_a_group = (at, group)
+            return []
         if role == 'A' and self.drift:
             if at <= self.drift['handoff_at']:
                 state.pending_target['group'] = group
@@ -531,8 +650,13 @@ class PerformanceEngine:
         selected = None
         messages = []
         if candidates:
-            selected = self._selection_rng[role].choices(candidates,
-                [probabilities[group] for group in candidates])[0]
+            if role == 'B' and self.arp and self.motives.exclusive:
+                highest = max(energy[i] for i in candidates)
+                tied = [i for i in candidates if energy[i] == highest]
+                selected = previous if previous in tied else tied[0]
+            else:
+                selected = self._selection_rng[role].choices(candidates,
+                    [probabilities[group] for group in candidates])[0]
             messages = self.set_group(role, selected, at)
         return messages, dict(t=at, participant_id=role, energy=list(energy), valid=list(valid),
             probabilities=probabilities, previous_channel=None if previous is None else previous + 1,
@@ -606,6 +730,8 @@ class PerformanceEngine:
             return []
         group, chord = self.last_a_chord
         route = drift_route(chord)
+        if self.config.get('a_blink_voicing') == 'bass_only':
+            route = [[min(step), *chord[1:]] for step in route]
         low, high = self.config['frequency_range_hz']
         if any(not low <= hz(note) <= min(high, 1400) for step in route for note in step):
             event['reason'] = 'inversion_outside_range'
@@ -634,16 +760,11 @@ class PerformanceEngine:
             hold = self.last_b_hold
         elif 'note_envelope' in self.config:
             hold = min(hold, self.last_b_interval)
-        if not max(self.performance_since, note_at) <= at < note_at+hold:
+        # The first half of a Winter note's sine release is still audible.
+        release = (.15, .32, .08, .42, .065, 6.8)[group] if self.winter_v2 else 0.
+        gate_end = max(note_at+hold, self.b_held_until)
+        if not max(self.performance_since, note_at) <= at < gate_end+.5*release:
             event['reason'] = 'no_current_b_note'
-            return []
-        chord = self.last_b_chord or self.config['groups_B'][group]
-        lower = None if self.arp else max((tone for tone in chord if tone < pitch), default=None)
-        if lower is None:
-            lower = lower_chord_tone(pitch, chord)
-        low, high = self.config['frequency_range_hz']
-        if not low <= hz(lower) <= min(high, 1400):
-            event['reason'] = 'neighbor_outside_range'
             return []
         duration = self.config['blink']['b_duration_seconds']
         fade = self.config['blink']['b_crossfade_seconds']
@@ -652,15 +773,34 @@ class PerformanceEngine:
         if self.motives:
             age = min(age, hold * 0.5)
         starts_at = max(at, note_at+age)
-        self.b_tremble_until = starts_at+duration
-        event.update(accepted=True, reason='', group=group, midi=[pitch, lower, pitch],
-                     returns_at=self.b_tremble_until, crossfade_seconds=fade)
+        if self.winter_v2 and group == 5:
+            # P4 can still be gliding. Use the pitch at gesture onset, exactly where the synth pauses its glide.
+            elapsed = starts_at-note_at-self.b_glide_paused
+            fraction = min(1., max(0., elapsed/max(.08, hold*.82)))
+            pitch = self.b_glide_origin + (pitch-self.b_glide_origin)*fraction
+        chord = self.last_b_chord or self.config['groups_B'][group]
+        neighbor = None if self.arp else max((tone for tone in chord if tone < pitch), default=None)
+        if neighbor is None:
+            neighbor = lower_chord_tone(pitch, chord)
+        low, high = self.config['frequency_range_hz']
+        if not low <= hz(neighbor) <= min(high, 1400):
+            event['reason'] = 'neighbor_outside_range'
+            return []
+        returns_at = starts_at+duration
+        return_hold = self.config['blink'].get('b_return_seconds', .075) if self.winter_v2 else 0.
+        self.b_tremble_until = returns_at+return_hold
+        event.update(accepted=True, reason='', group=group, midi=[pitch, neighbor, pitch],
+                     returns_at=returns_at, crossfade_seconds=fade)
+        if self.winter_v2:
+            event['resume_after'] = self.b_tremble_until
+            self.b_held_until = max(gate_end, self.b_tremble_until)
+            self.b_glide_paused += duration+return_hold
         if age:
             event['starts_at'] = starts_at
-        # The regional clock keeps running during a blink. Bend the note that
-        # accepted the gesture even when another slot sounds before its return.
         slot = ['trembleSlot', self.b_slot] if self.motives else []
-        return [[starts_at, ['n_set', self.node('B'), *slot, 'trembleFrequency', hz(lower),
+        if self.winter_v2:
+            slot += ['trembleReturn', return_hold]
+        return [[starts_at, ['n_set', self.node('B'), *slot, 'trembleFrequency', hz(neighbor),
                       'trembleDuration', duration, 'trembleFade', fade, 'trembleTrigger', 1]]]
 
     def advance_blinks(self, at):
@@ -686,10 +826,12 @@ class PerformanceEngine:
 
     def play_b_note(self, at, due, *, speed_ratio=None):
         state = self.states['B']
+        if self.winter_v2:
+            return self.play_motive(at, state.speed)
         if self.motives:
+            settings = self.arp or self.config['motive_score']
             if speed_ratio is None:
                 speed_ratio = state.speed * self.config['note_interval_seconds']
-            settings = self.arp or self.config['motive_score']
             rate = settings['bpm']/60 * math.sqrt(speed_ratio)
             return self.play_motive(at, rate)
         self.b_note_due |= due
@@ -702,13 +844,33 @@ class PerformanceEngine:
 
     def play_motive(self, at, rate):
         state = self.states['B']
+        messages = []
+        if (self.pending_a_group and not self.drift and at >= self.b_tremble_until
+                and self.motives.boundary_due(at, rate)):
+            requested, group = self.pending_a_group
+            self.pending_a_group = None
+            messages += self.set_group('A', group, at, commit=True)
         if self.arp:
             self.motives.chord = self.last_a_chord[1] if self.last_a_chord else None
-        note = self.motives.advance(at, rate)
+        if self.winter_v2:
+            # Keep bar changes and rests on the grid. Skipped attacks never consume a phrase pitch.
+            note = self.motives.advance(at, rate, allow_attack=at >= self.b_tremble_until)
+        else:
+            note = self.motives.advance(at, rate)
+        if self.arp and self.motives.exclusive and state.group is not None:
+            context = (self.motives.region, self.motives.chord)
+            if context != self.b_context and at >= self.b_tremble_until:
+                self.b_context = context
+                self.phrase_epoch += 1
+                self.last_b_note = None
+                messages.append([at, ['n_set', self.node('B'), 'phraseEpoch', self.phrase_epoch]])
         if note is None or state.group is None:
-            return []
+            return messages
         if self.arp:
             self.last_b_chord = note['chord']
+            self.b_glide_origin = note['origin']
+            self.b_glide_paused = 0.
+            self.b_held_until = -math.inf
             bank = int(note['region'] == 5)
             self.arp_slots[bank] = (self.arp_slots[bank]+1) % 8
             self.b_slot = bank*8 + self.arp_slots[bank]
@@ -718,7 +880,7 @@ class PerformanceEngine:
         self.last_b_interval, self.last_b_hold = note['interval'], note['hold']
         articulation = (['noteRegion', note['region'], 'noteSlot', self.b_slot] if self.arp
                         else ['motiveRegion', note['region']])
-        return [[at, ['n_set', self.node('B'), *articulation,
+        return messages + [[at, ['n_set', self.node('B'), *articulation,
                       'noteFrequency', hz(note['pitch']), 'glideOrigin', hz(note['origin']),
                       'notePan', note['pan'], 'noteStrength', note['strength'],
                       'beatSeconds', 1/rate, 'noteHold', note['hold'], 'noteTrigger', 1]]]
@@ -872,28 +1034,37 @@ def sample_versions():
             for path in files}
 
 
-def sc_setup(*, blink=False):
+def winter_source(name):
+    return ('sound/performance_winter.scd' if name in ('winterGround', 'winterArp', 'winterBowedArp')
+            else 'sound/old/performance_winter.scd')
+
+
+def sc_setup(definitions, *, blink=False):
     """Shared SynthDefs and sample-load commands for live and offline sound."""
     samples = bowed_vibraphone_bank()
     setup = ('\n~winterSampleBuffers = '+sc_atom([index for index, _, _ in samples])+';\n'
              '~winterSampleRoots = '+sc_atom([root for _, root, _ in samples])+';\n'
              '~winterSampleCommands = '+sc_atom([['b_allocRead', index, str(path), 0, -1]
                                                 for index, _, path in samples])+';\n')
-    return setup+r'''
-thisProcess.interpreter.executeFile(root +/+ "sound/performance_winter.scd");
-[\A, \B].do { |role|
-    definition = ~winterField.value(("performanceField" ++ role).asSymbol, role, BLINK_ENABLED);
-    definition.writeDefFile(defDirectory);
-};
-definition = ~winterField.value(\performanceFieldBBowedVibraphone, \B, BLINK_ENABLED, \bowedVibraphone);
-definition.writeDefFile(defDirectory);
-[\winter, \bowedVibraphone].do { |source|
-    var name = if(source == \winter, \performanceFieldBRegional, \performanceFieldBBowedVibraphoneRegional);
-    ~winterField.(name, \B, BLINK_ENABLED, source, true).writeDefFile(defDirectory);
-    name = if(source == \winter, \performanceFieldBArp, \performanceFieldBBowedVibraphoneArp);
-    ~winterMotives.(name, BLINK_ENABLED, source).writeDefFile(defDirectory);
-};
-'''.replace('BLINK_ENABLED', str(blink).lower())
+    enabled = str(blink).lower()
+    factories = {
+        'winterGround': rf'~winterGround.(\winterGround, {enabled})',
+        'winterArp': rf'~winterMotives.(\winterArp, {enabled}, \winter)',
+        'winterBowedArp': rf'~winterMotives.(\winterBowedArp, {enabled}, \bowedVibraphone)',
+        'performanceFieldA': rf'~winterGround.(\performanceFieldA, {enabled})',
+    }
+    for suffix, source in (('', r'\winter'), ('BowedVibraphone', r'\bowedVibraphone')):
+        name = 'performanceFieldB'+suffix
+        factories[name] = rf'~winterLegacyMotives.(\{name}, {enabled}, {source})'
+        factories[name+'Regional'] = rf'~winterMotives.(\{name}Regional, {enabled}, {source}, true)'
+        factories[name+'Arp'] = rf'~winterMotives.(\{name}Arp, {enabled}, {source})'
+    names = sorted(set(definitions), key=lambda name: (winter_source(name), name))
+    for path, names_in_file in groupby(names, key=winter_source):
+        setup += f'\nthisProcess.interpreter.executeFile(root +/+ "{path}");\n'
+        for name in names_in_file:
+            setup += factories[name]+'.writeDefFile(defDirectory);\n'
+    return setup+('\n~winterDefCommands = '+sc_atom(names)+
+                  r'.collect { |name| [\d_load, defDirectory +/+ (name ++ ".scsyndef")] };'+'\n')
 
 
 def speed_score(config, rows, parts='duet', duration=24, fixed_jaw=None):
@@ -969,7 +1140,7 @@ def run_live_speed(args, config):
     output = Path(args.performance_output).resolve()
     output.mkdir(parents=True, exist_ok=True)
     _, port = next(receiver_port_candidates())
-    setup = sc_setup()
+    setup = sc_setup(voice_definitions(config).values())
     script = output/'live.scd'
     header = '(\nvar root, library, config, preset, definition, score, options, defDirectory;\n'
     header += 'root = '+sc_atom(str(ROOT))+'; defDirectory = '+sc_atom(str(output))+';\n'+setup
@@ -978,11 +1149,11 @@ s = Server(\\performance, NetAddr("127.0.0.1", PORT));
 s.options.numInputBusChannels=0; s.options.numOutputBusChannels=2;
 s.options.memSize=262144; s.options.numWireBufs=1024;
 s.waitForBoot({
-    s.sendMsg(\\d_loadDir, DEF);
+    ~winterDefCommands.do { |command| s.sendMsg(*command) };
     ~winterSampleCommands.do { |command| s.sendMsg(*command) };
     s.sync; "SPEED_READY".postln;
 }, 20, { 1.exit });
-)'''.replace('PORT', str(port)).replace('DEF', sc_atom(str(output)))
+)'''.replace('PORT', str(port))
     script.write_text(header+body, encoding='utf-8')
     connections = {}
     process = None
@@ -1117,13 +1288,14 @@ def run_performance(args):
 def play_scores(jobs, inputs, output, *, render, blink, rms_start=1, check_signal=True):
     from .mapping_audition import find_sclang, receiver_port_candidates
 
-    core = ROOT/'sound/eeg_harmonic_field_v2_core.scd'
     manifest = {}
     for name, score in jobs.items():
         end = score[-1][0]
         wav = output/(name+'.wav')
         header = '(\nvar root, definition, score, options, defDirectory;\n'
-        header += 'root = '+sc_atom(str(ROOT))+';\ndefDirectory = '+sc_atom(str(output))+';\n'+sc_setup(blink=blink)
+        definitions = {msg[1] for _, msg in score if msg[0] == 's_new'}
+        header += 'root = '+sc_atom(str(ROOT))+';\ndefDirectory = '+sc_atom(str(output))+';\n'
+        header += sc_setup(definitions, blink=blink)
         # Apply each drift step's frequencies and trigger in one OSC bundle.
         bundles = [[at, *(message for _, message in rows)]
                    for at, rows in groupby(score, key=lambda row: row[0])] if blink else score
@@ -1145,14 +1317,13 @@ def play_scores(jobs, inputs, output, *, render, blink, rms_start=1, check_signa
 options = ServerOptions.new;
 options.numOutputBusChannels = 2; options.numInputBusChannels = 0;
 options.memSize = 262144; options.numWireBufs = 1024;
-Score([[0.0, [\d_loadDir, DEF_PATH]]] ++
-    ~winterSampleCommands.collect({ |command| [0.0, command] }) ++ score).recordNRT(
+Score((~winterDefCommands ++ ~winterSampleCommands).collect({ |command| [0.0, command] }) ++ score).recordNRT(
     oscFilePath: OUTPUT_PATH++".osc", outputFilePath: OUTPUT_PATH,
     sampleRate: 48000, headerFormat: "WAV", sampleFormat: "int24",
     options: options, duration: SCORE_END,
     action: { "PERFORMANCE_COMPLETE".postln; 0.exit });
 )
-'''.replace('OUTPUT_PATH', sc_atom(str(wav))).replace('DEF_PATH', sc_atom(str(output))).replace('SCORE_END', str(end))
+'''.replace('OUTPUT_PATH', sc_atom(str(wav))).replace('SCORE_END', str(end))
         else:
             _, server_port = next(receiver_port_candidates())
             body = r'''
@@ -1160,14 +1331,14 @@ s = Server(\performance, NetAddr("127.0.0.1", SERVERPORT));
 s.options.numInputBusChannels = 0; s.options.numOutputBusChannels = 2;
 s.options.memSize = 262144; s.options.numWireBufs = 1024; s.options.sampleRate = 48000;
 s.waitForBoot({ Routine({
-    s.sendMsg(\d_loadDir, DEF_PATH);
+    ~winterDefCommands.do { |command| s.sendMsg(*command) };
     ~winterSampleCommands.do { |command| s.sendMsg(*command) };
     s.sync;
     Score(score).play(s);
     SCORE_END.wait; s.quit; 1.wait; "PERFORMANCE_COMPLETE".postln; 0.exit;
 }).play(SystemClock) }, 20, { 1.exit });
 )
-'''.replace('SERVERPORT', str(server_port)).replace('DEF_PATH', sc_atom(str(output))).replace('SCORE_END', str(end+1))
+'''.replace('SERVERPORT', str(server_port)).replace('SCORE_END', str(end+1))
         script = output/(name+'.scd')
         script.write_text(header+body, encoding='utf-8')
         with (output/(name+'.log')).open('w', encoding='utf-8') as log:
@@ -1177,8 +1348,10 @@ s.waitForBoot({ Routine({
         log_text = (output/(name+'.log')).read_text(encoding='utf-8', errors='replace')
         if result.returncode or any(v in log_text for v in ('ERROR:', 'FAILURE IN SERVER')) or 'PERFORMANCE_COMPLETE' not in log_text:
             raise RuntimeError('performance failed; inspect '+str(output/(name+'.log')))
-        manifest[name] = dict(core_sha256=hashlib.sha256(core.read_bytes()).hexdigest(),
-            winter_sha256=hashlib.sha256((ROOT/'sound/performance_winter.scd').read_bytes()).hexdigest(),
+        sources = {winter_source(d) for d in definitions}
+        source_hashes = {p: hashlib.sha256((ROOT/p).read_bytes()).hexdigest() for p in sorted(sources)}
+        manifest[name] = dict(winter_sha256=next(iter(source_hashes.values())) if len(source_hashes) == 1 else None,
+            synth_sources=source_hashes, definitions=sorted(definitions),
             samples_sha256=sample_versions(),
             score_sha256=hashlib.sha256(json.dumps(score).encode()).hexdigest(),
             human_listening='pending')

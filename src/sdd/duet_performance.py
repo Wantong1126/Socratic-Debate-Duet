@@ -18,7 +18,8 @@ from .challenge import challenge_command
 from .duet_acquisition import ROLES, _json_samples, connect_inputs
 from .duet_calibration import EyeCalibration
 from .duet_signals import DuetSignals
-from .performance import ROOT, PerformanceEngine, PerformanceScheduler, load_performance_config, play_scores
+from .performance import (ROOT, PerformanceEngine, PerformanceScheduler, load_performance_config,
+                          play_scores, voice_definitions, winter_source)
 from .session_recorder import SessionRecorder
 
 ROLES_AB = ('A', 'B')
@@ -26,6 +27,7 @@ FORMAT = 'sdd-duet-2'
 TICK_SECONDS = .01
 RECOVERY_WARMUP_SECONDS = .5
 TAIL_SECONDS = 24
+REPLAY_LEAD_SECONDS = .25
 
 
 class DuetPerformance:
@@ -330,7 +332,10 @@ class DuetPerformance:
         note = self.engine.last_b_note
         if note and note[0] == self.at and (note is not previous_note or self.legacy_note_log):
             _, pitch, group = note
-            self._record('b_note', dict(midi=pitch, group=group, speed=self.engine.states['B'].speed))
+            note_data = dict(midi=pitch, group=group, speed=self.engine.states['B'].speed)
+            if self.engine.winter_v2:
+                note_data['bpm'] = 60*self.engine.states['B'].speed
+            self._record('b_note', note_data)
 
     def _quality(self, role):
         if role in self.signals:
@@ -439,7 +444,7 @@ def _actions(path):
     return deque(rows)
 
 
-def _recording_version():
+def _recording_version(music):
     from .performance import sample_versions
 
     paths = ('config/live_eeg.toml', 'src/eeg_control_session.py', 'src/eeg_control_features.py',
@@ -447,7 +452,7 @@ def _recording_version():
              'src/sdd/duet_audio.py', 'src/sdd/challenge.py',
              'src/sdd/duet_acquisition.py', 'src/sdd/duet_calibration.py', 'src/sdd/alpha_brightness.py',
              'src/sdd/association_features.py', 'src/sdd/performance.py',
-             'src/sdd/winter_motives.py', 'sound/performance_winter.scd')
+             'src/sdd/winter_motives.py', winter_source(voice_definitions(music)['A']))
     return {**{name: hashlib.sha256((ROOT/name).read_bytes()).hexdigest() for name in paths},
             **sample_versions()}
 
@@ -472,11 +477,11 @@ def live_duet(args, output):
                   scripted_actions=bool(actions))
     with ExitStack() as stack:
         recorder = stack.enter_context(SessionRecorder(output, session_id='duet-'+uuid.uuid4().hex,
-            config=processing, code_version=_recording_version(), seed=seed, source=source,
+                config=processing, code_version=_recording_version(music), seed=seed, source=source,
             monotonic_origin=0., wall_origin=time.time(), allow_live_recording=True,
             extra_metadata=metadata))
         try:
-            audio = None if args.no_audio else DuetAudio(output)
+            audio = None if args.no_audio else DuetAudio(output, music)
         except (OSError, RuntimeError) as exc:
             recorder.write('audio_health', 0., dict(state='failed', reason=str(exc)))
             raise
@@ -618,19 +623,19 @@ def remap_duet(args, output, directory, metadata):
     seed = metadata['seed']
     realtime = not (args.no_audio or args.render_performance)
     score, opening = [], []
-    origin = started_at = audio = None
+    origin = wall_origin = started_at = audio = None
     with ExitStack() as stack:
         recorder = stack.enter_context(SessionRecorder(
             output, session_id='remap-'+uuid.uuid4().hex, config=processing, seed=seed,
-            code_version=_recording_version(), source=dict(mode='remap', recording=str(directory)),
-            monotonic_origin=0., wall_origin=time.time(), extra_metadata=dict(music_config=music)))
+            code_version=_recording_version(music), source=dict(mode='remap', recording=str(directory)),
+            monotonic_origin=0., wall_origin=time.time(), extra_metadata=dict(music_config=music, duet_format=FORMAT)))
 
         def sound(at, messages):
             if duet.stage == 'performance':
                 if args.render_performance:
                     score.extend(messages)
                 elif audio:
-                    audio.send(at, messages)
+                    audio.send(at, messages, timeline_origin=wall_origin)
                 elif realtime:
                     opening.extend(messages)
 
@@ -643,6 +648,8 @@ def remap_duet(args, output, directory, metadata):
         # The rehearsal operator controls new challenges during playback.
         del actions['challenge']
         print(f'DUET REMAP PREP • 正在用当前配置静默重算录制中的校准 • {output}', flush=True)
+        voices = voice_definitions(music)
+        print(f"音源 {winter_source(voices['A'])}  A {voices['A']}  B {voices['B']}", flush=True)
         with (directory/'records.jsonl').open(encoding='utf-8') as stream:
             for line in stream:
                 row = json.loads(line)
@@ -652,18 +659,22 @@ def remap_duet(args, output, directory, metadata):
                         duet.stop(duet.at)
                         print('DUET REMAP STOP • 已停止回放', flush=True)
                         return
+                    recorder.write(kind, at, data)
                     actions[kind](at, data)
                 elif kind == 'stage' and data['stage'] == 'performance':
                     if duet.stage != 'performance' or duet.stage_at != at:
                         raise ValueError(f'当前配置未能在原演出起点完成双人校准，见 {output/"records.jsonl"}')
                     started_at = at
                     if realtime:
-                        audio = DuetAudio(output)
+                        audio = DuetAudio(output, music)
                         stack.callback(audio.close)
                         origin = time.monotonic()-at
-                        audio.send(at, opening)
+                        wall_origin = time.time()-at+REPLAY_LEAD_SECONDS
+                        audio.send(at, opening, timeline_origin=wall_origin)
                         opening.clear()
                         print(f'DUET REMAP PLAY • 正式合奏从录制第 {at:.1f} 秒原速播放 • Q 停止', flush=True)
+        if audio and duet.stopped:
+            _wait_for_replay(audio, origin, duet.at+REPLAY_LEAD_SECONDS+TAIL_SECONDS, keypress)
     if started_at is None or not duet.stopped:
         raise ValueError('录制须包含完整的正式合奏起止记录')
     if args.render_performance:
@@ -687,7 +698,7 @@ def replay_duet(args, output):
     comparison = ReplayComparison()
     score = []
     with ExitStack() as stack:
-        audio = None if args.no_audio or args.render_performance else DuetAudio(output)
+        audio = None if args.no_audio or args.render_performance else DuetAudio(output, metadata['music_config'])
         if audio:
             stack.callback(audio.close)
         def sound(at, messages):
@@ -715,7 +726,7 @@ def replay_duet(args, output):
     report = dict(recording=str(directory), seed=metadata['seed'], records=dict(comparison.counts),
                   completed=duet.stopped, mismatches=comparison.mismatch_count+len(comparison.output),
                   first_difference=comparison.first_difference,
-                  same_source_files=metadata['code_version'] == _recording_version())
+                  same_source_files=metadata['code_version'] == _recording_version(metadata['music_config']))
     (output/'verification.json').write_text(json.dumps(report, indent=2, ensure_ascii=False),
                                             encoding='utf-8')
     if not report['completed'] or report['mismatches']:

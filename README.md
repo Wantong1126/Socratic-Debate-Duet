@@ -43,4 +43,4 @@ python -m src.sdd.mapping_audition --performance --mode manual --association-che
 | `reports/sdd_v1/association_validation/` | 最近一次统一检查的验证证据 |
 | `recordings/` | 保留的声音参考，属于数据，不是程序入口 |
 
-旧 demo、Tidal/audification 原型、归档文档、过期计划、无关测试与合成演示记录已删除。当前依赖的声音资源保留。真人 raw 和声音参考未删除；需要历史代码时使用 Git 历史，不在工作目录保留副本。
+当前双人演奏和演示共用 Winter 声音设置。旧录制所用的兼容合成器放在 `sound/old/`。彩排重新映射的命令和试听说明见[操作指南](docs/LISTENING_GUIDE.md)，每个声部的音源、音高和触发关系见[声音基准](docs/WINTER_TIMBRE.md)。

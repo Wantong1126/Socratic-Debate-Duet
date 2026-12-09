@@ -11,11 +11,26 @@ from src.sdd.performance import (PerformanceEngine, blink_acceptance, diagnostic
                                  bowed_vibraphone_bank)
 from src.sdd.music_mapping import hz
 
+# These suites exercise the saved pre-handoff policies, including overlapping morphs.
+from src.sdd.performance import load_performance_config as load_current_config
+
+
+def load_performance_config(*args, **kwargs):
+    config = load_current_config(*args, **kwargs)
+    config.pop('chord_update', None)
+    config.pop('a_blink_voicing', None)
+    config.get('motive_arp', {}).pop('phrase_selection', None)
+    return config
+
+
 
 def archived_sequential_config():
     """Playback contract for sessions recorded before the regional score."""
     config = load_performance_config()
     del config['motive_arp']
+    config['blink'].pop('b_minimum_note_age_seconds', None)
+    config.update(note_interval_seconds=1.4, note_crossfade_seconds=.04, master_energy=.55,
+                  note_envelope=dict(attack_limit_seconds=.35, release_limit_seconds=2.2, release_ratio=2.5))
     config['groups_B'] = [[69,72,76,79], [72,76,79,81], [74,76,81,84],
                           [76,79,81,86], [67,74,79,81], [69,76,79,84]]
     return config
@@ -67,7 +82,7 @@ class PerformanceTests(unittest.TestCase):
         self.assertEqual(controls['reverbHighpassHz'], 240)
         self.assertEqual(controls['voicingCrossfade'], 1.3)
         self.assertEqual(controls['chordAttack'], 2)
-        self.assertEqual(controls['outputTrim'], 6.7)
+        self.assertEqual(controls['outputTrim'], 12.)
         self.assertEqual(controls['rolePeakLimit'], .42)
         b = PerformanceEngine(config).start_voice('B', 0)[1]
         self.assertNotIn('delayMix', b)
@@ -133,7 +148,7 @@ class BowedVibraphoneTests(unittest.TestCase):
         before, after = PerformanceEngine(previous), PerformanceEngine(selected)
         self.assertEqual(before.start_voice('A', 0), after.start_voice('A', 0))
         old_b, new_b = before.start_voice('B', 0)[1], after.start_voice('B', 0)[1]
-        self.assertEqual(new_b[1], 'performanceFieldBBowedVibraphoneArp')
+        self.assertEqual(new_b[1], 'winterBowedArp')
         expected = old_b.copy()
         expected[1] = new_b[1]
         del expected[expected.index('woodwind'):expected.index('woodwind')+2]
@@ -355,7 +370,7 @@ class SpeedTests(unittest.TestCase):
         scheduler.update('A', [0]*6, [True]*6, None)
         scheduler.advance(1)
         self.assertEqual(scheduler.engine.states['A'].speed, .5)
-        self.assertEqual(scheduler.engine.states['B'].speed, 1.25)
+        self.assertAlmostEqual(scheduler.engine.states['B'].speed, 72/60)
 
     def test_input_refresh_does_not_emit_select_or_reset_clock(self):
         scheduler = PerformanceScheduler(archived_sequential_config())

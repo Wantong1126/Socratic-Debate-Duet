@@ -84,13 +84,12 @@ def main():
     score, events = comparison_score(config)
     assert events == json.loads((output/'events.json').read_text(encoding='utf-8'))
     assert config['groups_A'] == old_config['groups_A']
-    for key in ('master_energy', 'output_trim', 'role_peak_limit', 'chord_crossfade_seconds'):
+    for key in ('output_trim', 'role_peak_limit', 'chord_crossfade_seconds'):
         assert config[key] == old_config[key]
 
     checks = {}
     checks['01_before'] = render(before, old_score, output/'01_before.wav')
-    # The existing renderer compiles A and both B definitions and uses normal
-    # production output/limiter settings. Its PCM WAV is the listening source.
+    # Render the selected A definition with the production output and limiter.
     play_scores({'02_cleanup': score}, {'parts': 'A'}, output, render=True, blink=True)
     for name in ('01_before', '02_cleanup'):
         checks[name+'_bands'] = spectrum(output/(name+'.wav'))

@@ -49,6 +49,16 @@
     Mix(Array.fill(6, { |i| SinOsc.ar(f * (i+1) * ratios[i], 0, partials[i]) }))
 };
 
+// The reference MP3 latched four slightly drifting copies of C2. Their relative
+// phases give each partial its own swell. Apply that envelope to the played chord.
+~winterBeating = { |ratios|
+    Array.fill(6, { |i|
+        var offsets = ratios.keep(4).collect { |row| (row[i]-1) * (65.41*(i+1)) };
+        var x = SinOsc.kr(offsets).sum * 0.25, y = SinOsc.kr(offsets, pi/2).sum * 0.25;
+        0.24 + (0.76 * (x.squared + y.squared).sqrt.clip(0,1))
+    })
+};
+
 ~winterBowedVibraphoneTone = { |frequency, target, brightness, ratio, phaseTap, reset=0, from=0|
     // 按目标音锁定采样。滑音只调播放速度，经过相邻采样的分界时也能连贯。
     var boundaries = Array.fill(~winterSampleRoots.size-1, { |i|
@@ -143,12 +153,14 @@
         var middleLane = freqs.collect { |f,i|
             ((((freqs < f) * occupied).sum - middle).abs < 0.5) * occupied[i] * i
         }.sum;
-        var color = ~winterBrightness.(), partials = ~winterWeights.(color[0]);
+        var color = ~winterBrightness.();
         var cutoff = \cutoffHz.kr(1800) * color[1];
         var ratios = Array.fill(6, { |n| ~winterDrift.(n, \driftAmount.kr(1).clip(0,1)) });
+        var partials = ~winterWeights.(color[0]) * ~winterBeating.(ratios);
+        var knee = 500 + (480 * color[0]);
         // 中心 2449 Hz，半功率带宽约 1500–4000 Hz。音量在下方由力度和包络继续衰减。
         var breath = BPF.ar(PinkNoise.ar, 2449, 1.02) * \breathLevel.kr(0.075).clip(0,0.15);
-        var trigger = (Changed.kr(bank) + Impulse.kr(0)) * \chordEnabled.kr(1) * gate;
+        var trigger = Changed.kr(bank).max(\chordTrigger.tr(0)) * \chordEnabled.kr(1) * gate;
         var morph = \voicingCrossfade.kr(1.3).max(0.008);
         var step = 0, lowest = 0, epoch, roomLevel = 1, count, current, attack, release;
         var voices, raw, lift, tape, room, signal, eq, challenge, selected, held, heldHz, resumeEpoch;
@@ -183,12 +195,16 @@
             var contour = EnvGen.kr(Env([0,1,0.3], [1.2,2.5], \sine), hit);
             var handoff = 1, tone, panned, tones, lane = Latch.kr(middleLane, hit);
             // A's channel chords have four to six notes in every playback mode.
-            tones = Array.fill(6, { |n| ~winterTone.(pitches[n], partials, ratios[n]) * weights[n] });
+            tones = Array.fill(6, { |n|
+                // A high chord tone keeps its fundamental and contributes fewer bright upper partials.
+                var rolloff = (1 + (((1..6)*pitches[n]/knee).squared)).reciprocal;
+                ~winterTone.(pitches[n], partials * rolloff, ratios[n]) * weights[n]
+            });
             tone = Mix(tones) * 0.5;
             tone = ~winterFilter.(tone, cutoff * (1 + (contour * 0.3)));
             // 气流与音共用起落包络；弱奏的气流额外变轻。全层共用一个带通粉噪声源。
             tone = tone + (breath * strength * (0.3 + (0.7 * contour)) * weights.abs.sum.clip(0,1));
-            if(blinkEnabled) { handoff = Ramp.kr((Latch.kr(epoch, hit)-epoch).abs < 0.5, 0.008) };
+            if(blinkEnabled) { handoff = Ramp.kr((Latch.kr(epoch, hit)-epoch).abs < 0.5, 0.032) };
             handoff = handoff * ((Latch.kr(resumeEpoch, hit)-resumeEpoch).abs < 0.5);
             panned = Pan2.ar(tone * env * strength * gain * handoff, (slot%3-1)*0.25);
             [panned, panned * Latch.kr(lowest, hit), (env + (0.00001*active)) * strength * handoff,
@@ -214,85 +230,6 @@
     })
 };
 
-// 历史录音的逐音协议，保留原来的 36 个尾音槽。
-~winterLegacyMotives = { |name, blinkEnabled=false, source=\winter|
-    SynthDef(name, {
-        var gate = \gate.kr(1), bank = \voicingBank.kr(0);
-        var target = ~winterFrequencies.(bank)[0].clip(40,1400);
-        var requestedHit = \noteTrigger.tr(0) * gate;
-        var challenge = ~winterChallenge.(requestedHit, gate);
-        var trigger = requestedHit * (1 - challenge[\active] + challenge[\start]);
-        var count = PulseCount.kr(trigger), current = (count-1) % 36;
-        var previous = Delay1.kr(Latch.kr(target, trigger));
-        var interval = \noteInterval.kr(0), adaptive = interval > 0;
-        var atk = \noteAttack.kr(0.35), rel = \noteRelease.kr(2.2);
-        var attack = Select.kr(adaptive, [atk, (interval*0.3).min(atk)]);
-        var decay = Select.kr(adaptive, [1, (interval*0.6).min(1)]);
-        var release = Select.kr(adaptive, [rel, (interval * \noteReleaseRatio.ir(2.5)).min(rel)]);
-        var glide = \voicingCrossfade.kr(0.04).clip(0.001,0.25);
-        var color = ~winterBrightness.(), liminal = \liminalMix.ir(0);
-        var woodwind = 0, makeTone, neighbor, neighborPitch, tremble, fade, duration = 0;
-        var voices, selected, sustained, mono, follower, filtered, dry, room, diffuse, signal;
-        // 在构建 SynthDef 时选音源。采样版本只计算它用到的一个漂移量。
-        if(source == \bowedVibraphone) {
-            var ratio = 2 ** (SinOsc.kr(0.06, 1.2, 4 * liminal) / 1200);
-            makeTone = { |freq, dest| ~winterBowedVibraphoneTone.(freq, dest, color[0], ratio) };
-        } {
-            var partials, ratios = ~winterDrift.(0, liminal);
-            woodwind = \woodwind.ir(0);
-            partials = ~winterWeights.(color[0], woodwind);
-            makeTone = { |freq| ~winterTone.(freq, partials, ratios) };
-        };
-        if(blinkEnabled) {
-            tremble = \trembleTrigger.tr(0) * gate * (1-challenge[\active]);
-            duration = \trembleDuration.kr(0.12).max(0.008);
-            fade = \trembleFade.kr(0.02).clip(0.002, duration*0.5);
-            neighborPitch = Latch.kr(\trembleFrequency.kr(440), tremble).clip(40,1400);
-            neighbor = makeTone.(neighborPitch, neighborPitch);
-        };
-        voices = Array.fill(36, { |slot|
-            var active = (current-slot).abs < 0.5, hit = trigger * active;
-            var pitch = Latch.kr(target, hit);
-            var start = Latch.kr(Select.kr(count > 1, [target, previous]), hit).clip(40,1400);
-            var progress = (Sweep.kr(hit) / glide).clip(0,1);
-            var freq = start * ((pitch.clip(40,1400) / start) ** progress);
-            var timed = Trig1.kr(hit, 1.6) * Select.kr(\releaseOnNextNote.kr(0), [1, active]);
-            var syncHold = Trig1.kr(hit, interval.min(1.6) + duration) * active;
-            var hold = Select.kr(Latch.kr(adaptive, hit), [timed, syncHold]) * gate;
-            var env = EnvGen.kr(Env.adsr(Latch.kr(attack, hit), Latch.kr(decay, hit), 0.85,
-                Latch.kr(release, hit), curve: \sine), hold);
-            var tone;
-            freq = Select.kr(challenge[\active], [freq, Latch.kr(freq, challenge[\start])]);
-            tone = makeTone.(freq, pitch);
-            if(blinkEnabled) {
-                var blend = EnvGen.ar(Env([0,1,1,0], [fade, duration-(2*fade), fade], \lin), tremble * active);
-                var inDip = Latch.kr(A2K.kr(blend) > 0.5, challenge[\start]);
-                tone = tone + ((neighbor-tone) * Select.ar(challenge[\active], [blend, K2A.ar(inDip)]));
-                freq = Select.kr(inDip * challenge[\active], [freq, neighborPitch]);
-            };
-            [tone * env, tone, ~winterNotePriority.(count, hit, hold, env), freq]
-        });
-        mono = Mix(voices.collect(_[0]));
-        selected = Latch.kr(~winterStrongest.(voices.collect(_[2])), challenge[\start]);
-        ~winterChallengeReply.(challenge, Select.kr(selected, voices.collect(_[3])));
-        sustained = ~winterFilter.(Select.ar(selected, voices.collect(_[1])), \cutoffHz.kr(2400) * color[1]);
-        // 从干声读力度。强音打开低通，尾音随之变暗；回声不会再次顶开滤波器。
-        follower = Amplitude.kr(mono, 0.025, 0.18).clip(0,1);
-        if(source != \bowedVibraphone) {
-            var air = BPF.ar(Hasher.ar(Phasor.ar(0,1,0,1048576)), 1900 + (color[0]*650), 0.75);
-            mono = mono + (air * follower * 0.18 * woodwind);
-        };
-        filtered = ~winterFilter.(mono, \cutoffHz.kr(2400) * color[1] * (0.78 + (0.95 * follower)));
-        dry = Pan2.ar(filtered * 0.009, 0.08);
-        room = ~winterRoom.(dry * challenge[\normal], [0.31,0.47], 4600, 6200);
-        diffuse = AllpassC.ar(room[1], 0.04, [0.013,0.023], 0.12);
-        signal = ~winterRoomMix.(room[0], diffuse);
-        signal = (signal * challenge[\normal]) + Pan2.ar(sustained * 0.00765 * challenge[\blend], 0.08);
-        signal = Select.ar(liminal, [signal, BPeakEQ.ar(HPF.ar(signal, 250), 510, 1.15, -2.5)]);
-        ~winterOutput.(signal, challenge[\blend]);
-    })
-};
-
 // B 独享一个回声环。单声道发送先到左边，交叉反馈后到右边，再折回左边。
 ~winterMotiveRoom = { |dry, beat|
     var back = LocalIn.ar(2);
@@ -313,10 +250,10 @@
 
 // 触发器在起音前混合六种律动。noteRegion 是这个音实际采用的弹法。
 // P4 有自己的八个长音槽，密集的阶梯音不会抢走仍在滑行的音。所有音共用原来的房间。
-~winterMotives = { |name, blinkEnabled=false, source=\winter, archived=false|
+~winterMotives = { |name, blinkEnabled=false, source=\bowedVibraphone|
     SynthDef(name, {
         var gate = \gate.kr(1);
-        var region = if(archived) { \motiveRegion.kr(0) } { \noteRegion.kr(0) }.clip(0,5);
+        var region = \noteRegion.kr(0).clip(0,5);
         var requestedHit = \noteTrigger.tr(0) * gate;
         var audibleHit = requestedHit * (1 - \sensorMuted.kr(0));
         var challenge = ~winterChallenge.(audibleHit, gate);
@@ -326,18 +263,15 @@
         var hit = requestedHit * (1-entering);
         var heard = audibleHit * (1-challenge[\active]+challenge[\start]);
         var serial = PulseCount.kr(hit);
-        var slots = if(archived, 8, 16);
-        var current = if(archived) { (PulseCount.kr(hit)-1) % 8 } { \noteSlot.kr(0) };
+        var phraseEpoch = \phraseEpoch.kr(0);
+        var slots = 16, current = \noteSlot.kr(0);
         var color = ~winterBrightness.(), beat = \beatSeconds.kr(2/3);
-        var levels = if(archived) {
-            var morph = \morphSeconds.kr(0.35).clip(0.02,1.5);
-            Array.fill(6, { |i| VarLag.kr((region-i).abs < 0.5, morph, warp: \sine).sqrt })
-        };
         var attack = Select.kr(region, [0.012,0.006,0.007,0.048,0.003,0.55]);
         var release = Select.kr(region, [0.15,0.32,0.08,0.42,0.065,6.8]);
         var shade = Select.kr(region, [1.1,1.8,0.43,0.88,2.0,0.92]);
         var gain = Select.kr(region, [1.0,0.93,1.3,0.93,1.14,0.64]);
         var makeTone, neighbor, neighborPitch, neighborPhase = DC.ar(0), dip = 0, dipSlot = 0;
+        var tremble = 0, duration, gestureHold = 0;
         var voices, selected, dry, room, sustained, blend = challenge[\blend], start = challenge[\start];
         var capture, sounding, pitch, sampleTarget, pan, level, filterScale, phase;
         if(source == \bowedVibraphone) {
@@ -349,43 +283,48 @@
             makeTone = { |f| ~winterTone.(f, partials, 1!6) };
         };
         if(blinkEnabled) {
-            var tremble = \trembleTrigger.tr(0) * gate * (1-challenge[\active]);
-            var duration = \trembleDuration.kr(0.12).max(0.008);
-            var fade = \trembleFade.kr(0.02).clip(0.002, duration*0.5);
+            var fade;
+            tremble = \trembleTrigger.tr(0) * gate * (1-challenge[\active]);
+            duration = \trembleDuration.kr(0.12).max(0.008);
+            fade = \trembleFade.kr(0.02).clip(0.002, duration*0.5);
+            gestureHold = Trig1.kr(tremble, duration + \trembleReturn.kr(0.075));
             neighborPitch = Latch.kr(\trembleFrequency.kr(440), tremble);
-            neighbor = makeTone.(neighborPitch, neighborPitch, { |pos| neighborPhase = pos });
+            neighbor = makeTone.(neighborPitch, neighborPitch, { |pos| neighborPhase = pos }, tremble);
             dipSlot = Latch.kr(\trembleSlot.kr(0).clip(0,slots-1), tremble);
             dip = EnvGen.ar(Env([0,1,1,0], [fade,duration-(2*fade),fade], \sine), tremble);
         };
         voices = Array.fill(slots, { |slot|
             var strike = hit * ((current-slot).abs < 0.5);
             var lane = Latch.kr(region, strike);
+            var belongs = (Latch.kr(phraseEpoch, strike)-phraseEpoch).abs < 0.5;
+            var phraseGain = Ramp.kr(belongs, 0.15);
             var target = Latch.kr(\noteFrequency.kr(440), strike).clip(40,1400);
             var origin = Latch.kr(\glideOrigin.kr(220), strike).clip(40,1400);
             var hold = Latch.kr(\noteHold.kr(0.12), strike).max(0.008);
-            var arc = (Sweep.kr(strike) / (hold*0.82).max(0.08)).clip(0,1);
+            var ornament = if(blinkEnabled) { gestureHold * ((dipSlot-slot).abs < 0.5) } { 0 };
+            var elapsed = Phasor.kr(strike, ControlDur.ir * (1-ornament), 0, 86400);
+            var arc = (elapsed / (hold*0.82).max(0.08)).clip(0,1);
             var freq = Select.kr((lane-5).abs < 0.5, [target, origin * ((target/origin) ** arc)]);
-            var keyDown = Trig1.kr(strike, hold) * gate;
+            var keyDown = Trig1.kr(strike, hold).max(ornament) * gate;
             var env = EnvGen.kr(Env.asr(Latch.kr(attack, strike), 1, Latch.kr(release, strike), \sine), keyDown);
             var tone, panned, pos = DC.ar(0), dest = target, filterScale = Latch.kr(shade, strike);
             var pan = Latch.kr(\notePan.kr(0), strike);
             var level = Latch.kr(\noteStrength.kr(1) * gain, strike);
-            if(archived) { level = level * Select.kr(lane, levels) } {
-                pan = pan + SinOsc.kr(0.021 + (slot*0.0007), slot*1.7, 0.028);
-            };
+            pan = pan + SinOsc.kr(0.021 + (slot*0.0007), slot*1.7, 0.028);
             tone = makeTone.(freq, target, { |position| pos = position });
             if(blinkEnabled) {
                 var bend = dip * ((dipSlot-slot).abs < 0.5);
                 var onNeighbor = A2K.kr(bend) > 0.5;
-                tone = tone + ((neighbor-tone) * bend);
+                // Crossfade within this voice, with a soft articulation at both pitch changes.
+                tone = (tone + ((neighbor-tone) * bend)) * (1 - (1.4*bend*(1-bend)));
                 freq = Select.kr(onNeighbor, [freq, neighborPitch]);
                 dest = Select.kr(onNeighbor, [target, neighborPitch]);
                 pos = Select.ar(onNeighbor, [pos, neighborPhase]);
             };
             tone = ~winterFilter.(tone, \cutoffHz.kr(3200) * color[1] * filterScale);
             panned = Pan2.ar(tone * level * 0.008, pan);
-            (dry: panned * env, rank: ~winterNotePriority.(serial, strike, keyDown, env),
-                sounding: (keyDown + (env > 0.001)).clip(0,1), freq: freq, dest: dest,
+            (dry: panned * env * phraseGain, rank: ~winterNotePriority.(serial, strike, keyDown * belongs, env * belongs),
+                sounding: (keyDown + (env > 0.001)).clip(0,1) * belongs, freq: freq, dest: dest,
                 phase: pos, pan: pan, level: level, shade: filterScale)
         });
         selected = ~winterStrongest.(voices.collect(_[\rank]));
@@ -411,11 +350,10 @@
     })
 };
 
-// 兼容实时演奏、旧录制和离线导出的构建入口。角色只在构建时选择一次。
-~winterField = { |name, role, blinkEnabled=false, source=\winter, regional=false|
+// 角色在构建时选择。旧录制的构建入口保存在 old/performance_winter.scd。
+~winterField = { |name, role, blinkEnabled=false, source=\bowedVibraphone|
     switch(role,
         \A, { ~winterGround.(name, blinkEnabled) },
-        \B, { if(regional) { ~winterMotives.(name, blinkEnabled, source, true) }
-            { ~winterLegacyMotives.(name, blinkEnabled, source) } },
+        \B, { ~winterMotives.(name, blinkEnabled, source) },
         { Error("Unknown Winter role: " ++ role).throw })
 };

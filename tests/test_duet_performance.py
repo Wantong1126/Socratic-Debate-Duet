@@ -37,7 +37,7 @@ class DuetCalibrationIntegrationTests(unittest.TestCase):
         duet._stage('performance')
         starts = duet.music_scheduler.start(duet.at)
         self.assertEqual([('continuousBrightness' in m, m[1]) for _, m in starts],
-                         [(True, 'performanceFieldA'), (True, 'performanceFieldBBowedVibraphoneArp')])
+                         [(True, 'winterGround'), (True, 'winterBowedArp')])
         quality = {role: dict(energy=[1.]*6, eeg=dict.fromkeys(ROLES[:6], ''), amount=0., blink='', alpha='')
                    for role in 'AB'}
         for role in 'AB':
@@ -72,6 +72,8 @@ class DuetCalibrationIntegrationTests(unittest.TestCase):
         root = Path(__file__).resolve().parents[1]
         music = load_performance_config(root/'config/first_live.json')
         del music['motive_arp']  # Archived sequential notes defer the next strike for the blink.
+        music.update(note_interval_seconds=1.4,
+                     note_envelope=dict(attack_limit_seconds=.16, release_limit_seconds=.75, release_ratio=.95))
         for age in (0., .032, .2):
             with self.subTest(age=age):
                 engine = PerformanceEngine(music)

@@ -158,7 +158,7 @@ class AlphaBrightnessTests(unittest.TestCase):
 
         controls = {name: [row for row in score if not spectrum(row)] for name, score in scores.items()}
         self.assertEqual(controls['before'], controls['after'])
-        self.assertEqual([row[1][1] for row in controls['after'] if row[1][0] == 's_new'], ['performanceFieldA'])
+        self.assertEqual([row[1][1] for row in controls['after'] if row[1][0] == 's_new'], ['winterGround'])
         create = controls['after'][0][1]
         first_voicing, = [row[1] for row in controls['after'] if row[1][0] == 'n_set' and 'voicingBank' in row[1]]
         self.assertNotEqual(create[create.index('voicingBank')+1], first_voicing[first_voicing.index('voicingBank')+1])

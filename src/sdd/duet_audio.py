@@ -10,13 +10,13 @@ from pythonosc.osc_message import OscMessage, ParseError
 
 from .mapping_render import sc_atom
 from .challenge import challenge_command, osc_message
-from .performance import ROOT, sc_setup
+from .performance import ROOT, sc_setup, voice_definitions
 
 OSC_LEAD_SECONDS = .06
 
 
 class DuetAudio:
-    def __init__(self, output):
+    def __init__(self, output, music):
         from .mapping_audition import find_sclang, receiver_port_candidates
 
         try:
@@ -35,7 +35,7 @@ class DuetAudio:
         header = ('(\nvar root, definition, defDirectory, lastPing, controlPort, stop, stopping=false, deadlines;\n'
                   'deadlines = Dictionary.new;\n'
                   f'root = {sc_atom(str(ROOT))}; defDirectory = {sc_atom(str(output))};\n')
-        script.write_text(header+sc_setup(blink=True)+r'''
+        script.write_text(header+sc_setup(voice_definitions(music).values(), blink=True)+r'''
 s = Server(\duet, NetAddr("127.0.0.1", SERVER_PORT));
 s.options.numInputBusChannels=0; s.options.numOutputBusChannels=2;
 s.options.memSize=262144; s.options.numWireBufs=1024;
@@ -50,7 +50,7 @@ stop = {
     };
 };
 s.waitForBoot({ Routine({
-    s.sendMsg(\d_loadDir, defDirectory);
+    ~winterDefCommands.do { |command| s.sendMsg(*command) };
     ~winterSampleCommands.do { |command| s.sendMsg(*command) };
     s.sync;
     s.sendMsg(\d_recv, SynthDef(\duetMaster, { |alive=1|
@@ -154,12 +154,14 @@ s.waitForBoot({ Routine({
         if self.process.poll() is not None or now-self.last_reply > 2:
             raise RuntimeError(f'Winter audio process connection lost, see {self.log}')
 
-    def send(self, now, messages):
+    def send(self, now, messages, *, timeline_origin=None):
         # Use one dispatch time so all five steps of a drift keep their spacing.
         # The lead covers the server's audio block scheduling ahead of wall time.
         dispatch = time.time()+OSC_LEAD_SECONDS
         for at, rows in groupby(sorted(messages, key=lambda row: row[0]), key=lambda row: row[0]):
-            bundle = OscBundleBuilder(dispatch+max(0., at-now))
+            # A replay has a fixed wall-clock origin. Raw processing time must not shift its notes.
+            deadline = dispatch+max(0., at-now) if timeline_origin is None else timeline_origin+at
+            bundle = OscBundleBuilder(deadline)
             for _, command in rows:
                 if command[0] == 's_new' and command[2] in (1000, 1001):
                     self.formal_nodes.add(command[2])

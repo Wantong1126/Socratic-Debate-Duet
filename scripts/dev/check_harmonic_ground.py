@@ -79,7 +79,7 @@ def render(source, score, path, *, probe=False, blink=True, output_channels=None
     script = '''(
 var definition, options, score;
 thisProcess.interpreter.executeFile(@SOURCE@);
-definition = ~winterField.value(\\performanceFieldA, \\A, @BLINK@);
+definition = ~winterField.value(@NAME@.asSymbol, \\A, @BLINK@);
 definition.writeDefFile(@DEF_DIR@);
 options = ServerOptions.new;
 options.numOutputBusChannels = @CHANNELS@; options.numInputBusChannels = 0;
@@ -91,7 +91,8 @@ Score(score).recordNRT(oscFilePath: @WAV@++".osc", outputFilePath: @WAV@,
     action: { "HARMONIC_GROUND_COMPLETE".postln; 0.exit });
 )
 '''
-    for key, value in dict(SOURCE=sc_atom(str(source)), DEF_DIR=sc_atom(str(definitions)), BLINK=str(blink).lower(),
+    name = next(msg[1] for _, msg in score if msg[0] == 's_new')
+    for key, value in dict(SOURCE=sc_atom(str(source)), NAME=sc_atom(name), DEF_DIR=sc_atom(str(definitions)), BLINK=str(blink).lower(),
                            CHANNELS=str(channels), SCORE=sc_atom(bundles),
                            WAV=sc_atom(str(path)), END=str(score[-1][0])).items():
         script = script.replace('@'+key+'@', value)

@@ -3,8 +3,11 @@
 // 0..5 对应 F3 / F4 / C3 / C4 / P3 / P4。请求在下一个四拍边界生效，最后一次请求优先。
 (
 var dir = thisProcess.nowExecutingPath.dirname;
-var cfg = (dir.dirname +/+ "config/first_live.json").parseJSONFile;
+var configDir = dir.dirname +/+ "config";
+var profile = (configDir +/+ "first_live.json").parseJSONFile;
+var cfg = Dictionary.new.putAll((configDir +/+ profile["winter_sound"]).parseJSONFile, profile);
 var settings = cfg["motive_arp"], chord = cfg["groups_A"][0].collect(_.asInteger);
+var ground = cfg["roles"]["A"], melody = cfg["roles"]["B"];
 var samples = dir +/+ "samples/bowed_vibraphone";
 var manifest = (samples +/+ "manifest.json").parseJSONFile;
 var requested, region, lastBar, tick, routine;
@@ -19,7 +22,7 @@ if(~winterRegion.isNil) {
     (dir +/+ "performance_winter.scd").load;
     (dir +/+ "winter_arp.scd").load;
     tick = ~winterArpClock.(settings["seed"].asInteger, settings["morph_seconds"].asFloat,
-        *cfg["frequency_range_hz"].collect(_.asFloat));
+        cfg["frequency_range_hz"][0].asFloat, cfg["frequency_range_hz"][1].asFloat, settings);
     ~winterRegion = { |index| requested = index.asInteger.clip(0,5) };
     cleanup = {
         CmdPeriod.remove(cleanup);
@@ -46,12 +49,22 @@ if(~winterRegion.isNil) {
         };
         s.sync;
         a = Synth(\winterDemoA, [\chordEnabled, 0, \continuousBrightness, 1, \liminalMix, 1,
-            \normalizeChord, 1, \chordSlotGain, 0.8, \outputTrim, cfg["output_trim"].asFloat, \delayMix, 0,
-            \chordAttack, 2, \chordRelease, 2.2, \cutoffHz, 2200, \reverbMix, 0.19, \reverbTime, 3.5], s);
-        b = Synth(\winterDemoB, [\continuousBrightness, 1, \outputTrim, 16,
-            \cutoffHz, 3200, \reverbMix, 0.20, \reverbTime, 3, \beatSeconds, beatSeconds], s);
+            \normalizeChord, 1, \chordSlotGain, ground["slot_gain"].asFloat,
+            \outputTrim, (ground["output_trim"] ? cfg["output_trim"]).asFloat,
+            \delayMix, ground["delay_mix"].asFloat, \delayHighpassHz, ground["delay_highpass_hz"].asFloat,
+            \reverbHighpassHz, ground["reverb_highpass_hz"].asFloat, \chordEqRq, ground["eq_rq"].asFloat,
+            \chordEqDb, ground["eq_db"].asFloat, \resonanceQ, ground["resonance_q"].asFloat,
+            \previewHarmonicTilt, cfg["preview_harmonic_tilt"].asFloat, \rolePeakLimit, cfg["role_peak_limit"].asFloat,
+            \voicingCrossfade, cfg["chord_crossfade_seconds"].asFloat,
+            \chordAttack, ground["attack_seconds"].asFloat, \chordRelease, ground["release_seconds"].asFloat,
+            \cutoffHz, ground["cutoff_hz"].asFloat, \reverbMix, ground["reverb_mix"].asFloat,
+            \reverbTime, ground["reverb_seconds"].asFloat], s);
+        b = Synth(\winterDemoB, [\continuousBrightness, 1, \outputTrim, melody["output_trim"].asFloat,
+            \rolePeakLimit, cfg["role_peak_limit"].asFloat, \resonanceQ, cfg["resonance_q"].asFloat,
+            \cutoffHz, melody["cutoff_hz"].asFloat, \reverbMix, melody["reverb_mix"].asFloat,
+            \reverbTime, melody["reverb_seconds"].asFloat, \beatSeconds, beatSeconds], s);
         s.sync;
-        s.bind { writeBank.(a, 1, chord); a.set(\chordEnabled, 1, \voicingBank, 1) };
+        s.bind { writeBank.(a, 1, chord); a.set(\chordEnabled, 1, \voicingBank, 1, \chordTrigger, 1) };
         routine = Routine({
             (48*4*beatSeconds*100).ceil.asInteger.do { |i|
                 var at = i/100, bar = (at / (4*beatSeconds) + 1e-9).floor.asInteger, args;
