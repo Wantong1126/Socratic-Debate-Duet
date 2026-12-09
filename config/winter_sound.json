@@ -12,7 +12,8 @@
     [45, 50, 55, 64, 66]
   ],
   "motive_arp": {
-    "version": 2, "phrase_selection": "highest_at_bar", "bpm": 90, "jaw_floor_ratio": 0.8, "morph_seconds": 16, "seed": 8,
+    "version": 2, "phrase_selection": "highest_at_bar", "bpm": 90, "jaw_bpm": [60, 108],
+    "morph_seconds": 16, "seed": 8,
     "min_gap_beats": 0.23,
     "patterns": [
       {"channel": "F3", "register": [65, 84], "step_beats": [0.25], "density": 1.0, "hold": 0.74},
@@ -41,7 +42,7 @@
   "role_peak_limit": 0.42,
   "roles": {
     "A": {
-      "output_trim": 12.0,
+      "output_trim": 17.0,
       "delay_mix": 0.0,
       "delay_highpass_hz": 220,
       "reverb_highpass_hz": 240,

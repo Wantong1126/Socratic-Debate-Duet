@@ -56,8 +56,11 @@ def drift_route(chord):
 def speed_bounds(config, role):
     arp = config.get('motive_arp', {})
     if role == 'B' and arp.get('version') == 2:
+        if 'jaw_bpm' in arp:
+            low, high = arp['jaw_bpm']
+            return low/60, high/60
         rate = arp['bpm']/60
-        return rate*arp['jaw_floor_ratio'], rate  # beats per second
+        return rate*arp['jaw_floor_ratio'], rate  # saved Winter profiles
     if role == 'B':
         return config['speed'].get('B', (1.25, 5.))  # archived notes per second
     return config['speed'][role]
@@ -75,8 +78,16 @@ def load_performance_config(path=ROOT/'config/performance.json'):
         if arp.get('version', 1) not in (1, 2):
             raise ValueError('unknown Winter arp version')
         if arp.get('version') == 2:
-            if not 0 < arp['jaw_floor_ratio'] <= 1 or not 0 < arp['min_gap_beats'] <= 1:
-                raise ValueError('invalid relaxed tempo or minimum attack spacing')
+            if 'jaw_bpm' in arp:
+                bpm = arp['jaw_bpm']
+                if (not isinstance(bpm, list) or len(bpm) != 2
+                        or not all(isinstance(value, Real) for value in bpm)
+                        or not 30 <= bpm[0] < bpm[1] <= 180):
+                    raise ValueError('B jaw tempo requires increasing endpoints between 30 and 180 BPM')
+            elif not 0 < arp['jaw_floor_ratio'] <= 1:
+                raise ValueError('invalid relaxed tempo')
+            if not 0 < arp['min_gap_beats'] <= 1:
+                raise ValueError('invalid minimum attack spacing')
             patterns = arp['patterns']
             if [p['channel'] for p in patterns] != ['F3', 'F4', 'C3', 'C4', 'P3', 'P4']:
                 raise ValueError('Winter needs six patterns in EEG channel order')
@@ -110,6 +121,8 @@ def load_performance_config(path=ROOT/'config/performance.json'):
         raise ValueError('unknown chord update boundary')
     if c.get('a_blink_voicing', 'fold') not in ('fold', 'bass_only'):
         raise ValueError('unknown A blink voicing')
+    if type(c.get('b_body_controls_during_a_hold', False)) is not bool:
+        raise ValueError('B body controls during A hold must be a boolean')
     energy_probabilities([0.]*6, [False]*6, c['selection_beta'])
     limits = c['frequency_range_hz']
     if len(limits) != 2 or not 40 <= limits[0] < limits[1] <= 2000:
@@ -307,33 +320,42 @@ class PerformanceScheduler:
 
     def accept_blink(self, role, candidate, at):
         reason = None
-        if self.formal and self.mode[role] != 'normal':
+        if self.formal and not self.body_controls_active(role):
             reason = 'performance_' + self.mode[role]
         elif self.formal and not self.eog_valid[role]:
             reason = 'invalid_eog'
         return self.engine.accept_blink(role, candidate, at, blocked_reason=reason)
 
+    def body_controls_active(self, role):
+        mode = self.mode[role]
+        return mode == 'normal' or (role == 'B' and mode == 'hold'
+                                    and self.engine.config.get('b_body_controls_during_a_hold', False))
+
     def _apply_modes(self, at):
         has_eeg = {role: role in self.inputs and any(self.inputs[role][1]) for role in self.clocks}
+        previous_body_controls = {role: self.body_controls_active(role) for role in self.clocks}
         modes = {'A': 'normal' if has_eeg['A'] else 'hold',
                  'B': ('normal' if has_eeg['A'] else 'hold') if has_eeg['B'] else 'muted'}
+        for role, mode in modes.items():
+            if mode == 'hold' and self.engine.states[role].group is None:
+                modes[role] = 'waiting'
+        previous_modes, self.mode = self.mode, modes
         for role, mode in modes.items():
             state = self.engine.states[role]
             eog_valid = role in self.inputs and self.inputs[role][3]
             if eog_valid != self.eog_valid[role]:
                 self.engine.blink_since[role] = at
                 self.eog_valid[role] = eog_valid
-            if mode == 'hold' and state.group is None:
-                modes[role] = 'waiting'
-            if self.mode[role] != modes[role]:
-                self.engine.blink_since[role] = at
+            if previous_modes[role] != mode:
+                # A's missing EEG can freeze the harmony without disabling B's CH7/CH8.
+                if not (role == 'B' and previous_body_controls[role] and self.body_controls_active(role)):
+                    self.engine.blink_since[role] = at
                 self.probability_at[role] = -math.inf
-                if role == 'A' and modes[role] != 'normal':
+                if role == 'A' and mode != 'normal':
                     state.pending_target.clear()
                     self.engine.pending_a_group = None
-                if role == 'B' and modes[role] != 'normal':
+                if role == 'B' and mode != 'normal':
                     self.group_at = None
-        self.mode = modes
         messages = []
         if modes['B'] in ('muted', 'waiting'):
             self.engine.b_note_due = False
@@ -374,10 +396,11 @@ class PerformanceScheduler:
             if mode == 'normal' and not any(valid) and state.group is None:
                 continue
             low, high = self.bounds[role]
-            if mode == 'normal' and jaw is not None:
+            body_active = not self.formal or self.body_controls_active(role)
+            if body_active and jaw is not None:
                 self.jaw[role] = jaw
-            target = (state.speed if mode == 'hold' else low+(high-low)*self.jaw[role])
-            if mode == 'hold':
+            target = low+(high-low)*self.jaw[role] if body_active else state.speed
+            if not body_active:
                 clock.rate = target
             elif self.formal and jaw is None and state.group is not None:
                 target = clock.rate

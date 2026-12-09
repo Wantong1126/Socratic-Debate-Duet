@@ -4,10 +4,17 @@ param(
     [ValidateSet('A', 'B')]
     [string]$Instance,
 
-    [string]$GuiDirectory = 'D:\OpenBCI\OpenBCI_GUI'
+    [string]$GuiDirectory
 )
 
 $ErrorActionPreference = 'Stop'
+$setup = @{
+    A = @{ Version = 'v6.0.0-beta.1'; SerialPort = 'COM3'; Stream = 'participant_A' }
+    B = @{ Version = 'v5.0.8'; SerialPort = 'COM4'; Stream = 'participant_B' }
+}[$Instance]
+if (-not $GuiDirectory) {
+    $GuiDirectory = "D:\OpenBCI\OpenBCI_GUI_$($setup.Version)"
+}
 $appDirectory = (Resolve-Path -LiteralPath $GuiDirectory).Path
 $java = Join-Path $appDirectory 'java\bin\javaw.exe'
 $libraryDirectory = Join-Path $appDirectory 'lib'
@@ -25,4 +32,5 @@ $javaArguments = @(
 )
 
 $guiProcess = Start-Process -FilePath $java -ArgumentList $javaArguments -WorkingDirectory $appDirectory -PassThru
-Write-Output ('OpenBCI GUI {0} started (PID {1}).' -f $Instance, $guiProcess.Id)
+Write-Output ('Layer {0} (PID {1}): select {2}, then publish TimeSeriesRaw as {3}.' -f
+    $Instance, $guiProcess.Id, $setup.SerialPort, $setup.Stream)

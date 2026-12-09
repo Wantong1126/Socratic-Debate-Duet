@@ -83,7 +83,7 @@ class PerformanceTests(unittest.TestCase):
         self.assertEqual(controls['reverbHighpassHz'], 240)
         self.assertEqual(controls['voicingCrossfade'], 1.3)
         self.assertEqual(controls['chordAttack'], 2)
-        self.assertEqual(controls['outputTrim'], 12.)
+        self.assertEqual(controls['outputTrim'], 17.)
         self.assertEqual(controls['rolePeakLimit'], .42)
         b = PerformanceEngine(config).start_voice('B', 0)[1]
         self.assertNotIn('delayMix', b)
@@ -371,7 +371,7 @@ class SpeedTests(unittest.TestCase):
         scheduler.update('A', [0]*6, [True]*6, None)
         scheduler.advance(1)
         self.assertEqual(scheduler.engine.states['A'].speed, .5)
-        self.assertAlmostEqual(scheduler.engine.states['B'].speed, 72/60)
+        self.assertAlmostEqual(scheduler.engine.states['B'].speed, 60/60)
 
     def test_input_refresh_does_not_emit_select_or_reset_clock(self):
         scheduler = PerformanceScheduler(archived_sequential_config())
@@ -400,7 +400,9 @@ class PerformanceHealthTests(unittest.TestCase):
     last = [False, False, False, False, False, True]
 
     def setUp(self):
-        self.scheduler = PerformanceScheduler(archived_sequential_config())
+        config = archived_sequential_config()
+        config.pop('b_body_controls_during_a_hold')
+        self.scheduler = PerformanceScheduler(config)
         self.engine = self.scheduler.engine
         self.start = self.scheduler.start(0)
 

@@ -1,14 +1,17 @@
 import json
 import math
 from pathlib import Path
+from types import SimpleNamespace
+import tempfile
 import unittest
+from unittest.mock import Mock, patch
 
 import numpy as np
 
 from src.sdd.alpha_brightness import AlphaObservation, AlphaScale
 from src.sdd.association_check import load_processing
 from src.sdd.duet_acquisition import ROLES
-from src.sdd.duet_performance import DuetPerformance, ReplayComparison
+from src.sdd.duet_performance import DuetPerformance, ReplayComparison, live_duet
 from src.sdd.performance import PerformanceEngine, load_performance_config
 
 
@@ -88,7 +91,7 @@ class DuetCalibrationIntegrationTests(unittest.TestCase):
                 self.assertFalse(engine.play_b_note(expected_start+.1, True))
                 self.assertTrue(engine.play_b_note(expected_start+.121, False))
 
-    def test_first_live_eog_tuning_is_local_to_a_and_recomputed_from_rest(self):
+    def test_eog_tuning_is_local_to_each_player_and_recomputed_from_rest(self):
         root = Path(__file__).resolve().parents[1]
         config = load_processing(root/'config/association_check.json')
         music = load_performance_config(root/'config/performance.json')
@@ -96,7 +99,7 @@ class DuetCalibrationIntegrationTests(unittest.TestCase):
         # Give both roles identical input so only the configured sensitivity differs.
         baseline = np.tile([-20., -10., 0., 10., 20.], 500)
         scale = 1.4826*np.median(abs(baseline-np.median(baseline)))
-        for role, enter_mad, exit_mad in [('A', 3., 1.5), ('B', 8., 3.)]:
+        for role, enter_mad, exit_mad in [('A', 8., 3.), ('B', 3., 1.5)]:
             duet.raw(0., dict(participant_id=role, sample_rate=250., channels=ROLES,
                 units=['uV']*8, samples=[[0.]*8], acquisition_quality=dict(mapped_sampled_at=[0.])))
             body = duet.signals[role].body['blink']
@@ -105,6 +108,29 @@ class DuetCalibrationIntegrationTests(unittest.TestCase):
             np.testing.assert_allclose(body.bounds, [exit_mad*scale, enter_mad*scale])
             self.assertEqual(duet.signals[role].body['jaw'].config, config['association']['jaw'])
         self.assertEqual(config['association']['blink']['enter_mad'], 8.)
+
+    def test_b_phone_press_in_same_tick_as_logging_does_not_stop_live(self):
+        root = Path(__file__).resolve().parents[1]
+        args = SimpleNamespace(confirm_live_hardware=True, stream_name_a='participant_A',
+            stream_name_b='participant_B', source_id_a=None, source_id_b=None,
+            association_config=root/'config/association_check.json',
+            performance_config=root/'config/performance.json', seed=8, actions=None,
+            synthetic_input=True, no_audio=False, duration=None)
+        audio = Mock(last_reply=11.)
+        audio.health.side_effect = lambda: audio.on_challenge('B')
+        with tempfile.TemporaryDirectory() as tmp:
+            take = Path(tmp)/'phone'
+            with (patch('src.sdd.duet_audio.DuetAudio', return_value=audio),
+                  patch('src.sdd.duet_performance.connect_inputs', return_value={}),
+                  patch('src.sdd.mapping_audition.keypress', side_effect=['', 'q']),
+                  patch('src.sdd.duet_performance.time.monotonic', side_effect=[10., 11., 11.01, 12., 12.01])):
+                live_duet(args, take)
+            rows = [json.loads(line) for line in (take/'records.jsonl').read_text(encoding='utf-8').splitlines()]
+        challenge = next(row for row in rows if row['kind'] == 'challenge')
+        tick = next(row for row in rows if row['kind'] == 'tick')
+        self.assertEqual((challenge['t'], challenge['data']['actor']), (tick['t'], 'B'))
+        self.assertEqual(next(row['data']['reason'] for row in rows if row['kind'] == 'stop'), 'operator')
+        self.assertEqual(sorted(row['t'] for row in rows), [row['t'] for row in rows])
 
     def test_repeated_host_tick_logs_each_b_trigger_once(self):
         root = Path(__file__).resolve().parents[1]

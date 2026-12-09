@@ -311,7 +311,7 @@ class DuetPerformance:
                 else:
                     self.messages += scheduler.accept_blink(role, event, self.at)
             blink.events[:] = deferred
-            enabled = scheduler.mode[role] == 'normal' and scheduler.eog_valid[role]
+            enabled = scheduler.body_controls_active(role) and scheduler.eog_valid[role]
             if not enabled:
                 blink.cancel_event(self.at, 'performance_input_unavailable')
                 blink.armed = False
@@ -328,6 +328,8 @@ class DuetPerformance:
             if event['accepted']:
                 gesture = 'A drift' if event['participant_id'] == 'A' else 'B tremble'
                 self._say(f'{gesture}  CH7 {event["peak_uv"]:.0f} µV')
+            elif event['participant_id'] == 'B' and event['valid'] and event['reason'] == 'no_current_b_note':
+                self._say(f'B 检测到眨眼  CH7 {event["peak_uv"]:.0f} µV，当时旋律在休止。')
         self.engine.blinks.clear()
         note = self.engine.last_b_note
         if note and note[0] == self.at and (note is not previous_note or self.legacy_note_log):
@@ -489,15 +491,17 @@ def live_duet(args, output):
         if audio:
             stack.callback(audio.close)
         origin = time.monotonic()
+        at = 0.
         if audio:
+            # health() dispatches synchronously within this tick. Use the same
+            # timestamp for its button events and the raw data/actions that follow.
             audio.on_challenge = lambda actor: recorder.write(
-                'challenge', time.monotonic()-origin, dict(actor=actor))
+                'challenge', at, dict(actor=actor))
         recorder.write('timeline_origin', 0., dict(host_monotonic=origin, wall_clock=time.time()))
         recorder.write('audio_health', 0., dict(state='starting' if audio else 'disabled'))
         print(f'DUET LIVE • Space advances • R retries body calibration • Q stops • {output}', flush=True)
         duet = DuetPerformance(processing, music, seed, recorder,
                                sound=audio.send if audio else lambda *_: None)
-        at = 0.
         connections, last_errors = {}, {}
         discovery, next_discovery = None, 0.
         reason = 'operator'

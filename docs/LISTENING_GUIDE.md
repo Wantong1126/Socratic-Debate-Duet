@@ -2,7 +2,12 @@
 
 ## 正式双人演奏
 
-首演机上，受邀者 A 使用 v5.0.8 发布 `participant_B`，表演者 B 使用 v6 发布 `participant_A`。在两个 GUI 中分别启动 Data Stream 和 Networking 的原始时序 LSL。每路为八通道 µV，CH5/CH6 是 P3/P4，CH7 是垂直 EOG，CH8 是咬肌 EMG。若重新命名 GUI 的流，同步修改下面对应角色的参数。
+| 人员和声部 | 串口 | OpenBCI GUI | LSL 流名 |
+| --- | --- | --- | --- |
+| A，你，低和弦 | COM3 | v6.0.0-beta.1 | `participant_A` |
+| B，受邀者，弓拉颤音琴单音 | COM4 | v5.0.8 | `participant_B` |
+
+在两个 GUI 中分别启动 Data Stream 和原始时序 LSL（Networking → LSL → TimeSeriesRaw）。LSL 把板子的原始信号送到演出程序。每路为八通道 µV，CH5/CH6 是 P3/P4，CH7 采眨眼，CH8 采咬肌。运行 `.\scripts\start_openbci_gui.ps1 -Instance A` 或 `-Instance B` 打开对应版本，再在 GUI 内选择串口和流名。旧录制回放按原录制角色读取。
 
 ```powershell
 Set-Location -LiteralPath 'D:\sdd-sonification'
@@ -10,7 +15,7 @@ $py = 'D:\sdd-sonification\.venv\Scripts\python.exe'
 $env:PYTHONUTF8 = '1'
 $env:SDD_SCLANG = 'C:\Program Files\SuperCollider-3.14.1\sclang.exe'
 $take = Join-Path $PWD "recordings/duet_$(Get-Date -Format yyyyMMdd_HHmmss)"
-& $py -m src.sdd.mapping_audition --performance --duet --mode live --stream-name-a participant_B --stream-name-b participant_A --confirm-live-hardware --acquisition-output $take
+& $py -m src.sdd.mapping_audition --performance --duet --mode live --stream-name-a participant_A --stream-name-b participant_B --confirm-live-hardware --acquisition-output $take
 ```
 
 当前彩排、正式演出与重新映射统一读取 `config/performance.json`，它引用 `config/winter_sound.json` 的当前音乐规则。代码和 Python 环境都来自 `D:\sdd-sonification`。预演双方固定使用第一组 Fmaj9，正式 A 使用全部六组和弦。
@@ -29,7 +34,7 @@ Set-Location -LiteralPath 'D:\sdd-sonification'
 
 从声音引擎接受按钮起，目标声部持续 15 秒。中间再按会显示「沿用原结束时间」。两人能同时按，各自按自己的时间恢复。A 的和弦遇到偶数颗音时，取中间偏低的一颗。B 的琶音在音符之间时，延续最近实际发出的音。
 
-两段 25 秒试听取自同一次双人原始录制 `duet_20261203_210438`，用当前正式音色和映射重放，截取正式演奏第 5–30 秒。两段使用相同增益。听文件第 4–7 秒的收束，以及第 19–23 秒的恢复。
+两段 25 秒试听取自同一次双人原始录制 `duet_20261203_210438`，用制作当时的音色和映射重放，截取正式演奏第 5–30 秒。两段使用相同增益。听文件第 4–7 秒的收束，以及第 19–23 秒的恢复。
 
 - A 按，留意 B 的弓拉颤音琴收在 D5（587.33 Hz），A 继续换弦。[播放 A 按](../recordings/duet_challenge/A_challenges_B.mp3)
 - B 按，留意 A 的低和弦收在 C3（130.81 Hz），B 继续走琶音。[播放 B 按](../recordings/duet_challenge/B_challenges_A.mp3)
@@ -76,7 +81,7 @@ if ($web.service -eq 'sdd-challenge') { Stop-Process -Id $web.pid }
 1. **三轮睁眼 → 闭眼。** 等 A 的滤波和分析窗就绪，通常从该路开始收样后约 32 秒。引导者按空格标记第一轮睁眼，每段建议保持 15 秒再按空格。程序用 2 秒 EEG 窗检查每段数据和六通道的睁眼基线。首演的 alpha 分离判定与预演共用 P3/P4 的 1 秒功率窗，闭眼中位数须超过睁眼中位数的 1.10 倍。
 2. **Alpha 预演。** 首演默认使用 `config/performance.json`。先用较低的播放音量试听，再调到合适的响度。两人轮流用同一个固定低和弦，方便听出声音从闷到透亮的过程。明暗跟着当前这位后脑两路信号的强弱走，睁眼时也可能变亮。空格结束预演并开始身体校准。
 3. **咬肌与 EOG。** 初段放松下颌、自然看前方，避免刻意眨眼。随后按文字完成三轮轻咬、放松。到 ready 按 V，在 4 秒内自然眨一次，比较 CH7 峰值和本人的触发线。可重复。若连续几次低于触发线，检查 CH7 上下两片的接触和差分设置，再按 R 重采。按空格继续。A 完成后轮到 B 重复相同步骤。
-4. **演奏。** B 完成后按空格开始。先听低处连成一片的和弦（A），再听高处一颗一颗、带玻璃泛音的弓拉颤音琴（B）。两人各自的 alpha 继续改变自己声部的明暗。咬肌只改变速度，A 多一些或少一些换和弦的机会，B 的单音走快或走慢。A 眨眼，和弦在半秒内往下走再回来。B 眨眼，当下的单音短暂探到最近的下方和弦音，原音回来并留住后，旋律再继续。终端报告输入状态。原 LSL 流暂停后继续发送可自动恢复，发布端被关闭重建时按 Q 后重新开一场。
+4. **演奏。** B 完成后按空格开始。先听低处连成一片的和弦（A），再听高处一颗一颗、带玻璃泛音的弓拉颤音琴（B）。两人各自的 alpha 继续改变自己声部的明暗。A 的咬肌控制换和弦的机会，B 的咬肌让自己的单音在 60–108 拍/分钟之间平滑加减速。A 眨眼，和弦在半秒内往下走再回来。B 眨眼，当下的单音短暂下探再回到原音，终端显示 `B tremble`。若刚好落在休止，终端显示「B 检测到眨眼」。A 的脑电短时失效时，B 沿用当前弹法，并继续响应自己的有效眨眼和咬肌。原 LSL 流暂停后继续发送可自动恢复，发布端被关闭重建时按 Q 后重新开一场。
 5. **停止。** 在运行程序的窗口按 Q，或用 Ctrl+C。等终端打印 `DUET STOP`。录音目录包含 `metadata.json`、`records.jsonl` 和 `live.log`。
 
 ### 用当前映射回放正式合奏，测试手机按钮

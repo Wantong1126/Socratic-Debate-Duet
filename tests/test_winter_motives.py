@@ -126,14 +126,40 @@ class MorphingArpTests(unittest.TestCase):
         else:
             self.fail('melody did not resume')
 
-    def test_jaw_changes_tempo_inside_the_reference_range(self):
-        for jaw, bpm in ((0.,72), (.5,81), (1.,90)):
+    def test_jaw_changes_tempo_inside_the_current_range(self):
+        for jaw, bpm in ((0.,60), (.5,84), (1.,108)):
             scheduler = PerformanceScheduler(self.config)
             scheduler.start(0)
             for role in 'AB':
                 scheduler.update(role, [0.]*6, [True]+[False]*5, jaw)
             events = [m for _, m in scheduler.advance(0) if 'beatSeconds' in m]
             self.assertAlmostEqual(events[0][events[0].index('beatSeconds')+1], 60/bpm)
+
+    def test_b_keeps_blink_and_smooth_jaw_when_a_loses_eeg(self):
+        scheduler = PerformanceScheduler(self.config)
+        scheduler.start(0.)
+        for role in 'AB':
+            scheduler.update(role, [1.]*6, [True]*6, 0.)
+        scheduler.advance(0.)
+        scheduler.accept_blink('A', dict(event_id='A', valid=True, onset_t=.01, t=.05), .05)
+        self.assertTrue(scheduler.engine.blinks[-1]['accepted'])
+        scheduler.update('A', [None]*6, [False]*6, None)
+        scheduler.update('B', [1.]*6, [True]*6, 1.)
+        scheduler.advance(.06)
+        self.assertEqual(scheduler.mode['B'], 'hold')
+        self.assertTrue(scheduler.body_controls_active('B'))
+        self.assertEqual(scheduler.engine.states['A'].speed, .125)
+        self.assertGreater(scheduler.engine.states['B'].speed, 1.)
+        self.assertLess(scheduler.engine.states['B'].speed, 1.8)
+        messages = scheduler.accept_blink('B', dict(event_id='B', valid=True, onset_t=.02, t=.06), .06)
+        self.assertTrue(scheduler.engine.blinks[-1]['accepted'])
+        self.assertTrue(any('trembleTrigger' in msg and msg[1] == 1001 for _, msg in messages))
+        rate = scheduler.engine.states['B'].speed
+        scheduler.update('B', [1.]*6, [True]*6, None, eog_valid=False)
+        scheduler.advance(.07)
+        self.assertEqual(scheduler.engine.states['B'].speed, rate)
+        scheduler.accept_blink('B', dict(event_id='invalid', valid=True, onset_t=.07, t=.08), .08)
+        self.assertEqual(scheduler.engine.blinks[-1]['reason'], 'invalid_eog')
 
     def test_short_sample_really_sounds_home_lower_home_before_the_next_attack(self):
         from src.sdd.mapping_audition import find_sclang

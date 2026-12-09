@@ -767,6 +767,10 @@ def main(argv=None):
     parser.add_argument('--check-seconds', type=float, help='per-check manual demonstration duration (default 24s)')
     parser.add_argument('--montage', type=Path, help='confirmed actual live enabled channels/electrode positions/reference/bias JSON')
     args = parser.parse_args(argv)
+    if args.mode == 'live':
+        for role, other in (('A', 'B'), ('B', 'A')):
+            if getattr(args, f'stream_name_{role.lower()}') == f'participant_{other}':
+                parser.error(f'Layer {role} uses participant_{role}. participant_{other} belongs to Layer {other}.')
     if args.remap_performance and not (args.performance and args.duet and args.mode == 'replay'):
         parser.error('--remap-performance requires --performance --duet --mode replay')
     if args.performance_config is None:

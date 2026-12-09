@@ -13,7 +13,7 @@
 
 先检查连接，再安排真人佩戴。检查两块板能否同时各输出一条八通道原始 LSL 流，不需要先找两个人接电极；没有佩戴时读到的数据不能当作有效生理信号，也不能验收校准。真人检查时每人使用自己的八通道：CH1–CH6 EEG（CH5/6=P3/P4）、CH7 眼周 EOG、CH8 咬肌 EMG，并沿用已确认的参考/BIAS 接法。
 
-每个 OpenBCI GUI 窗口连接一块板并发布一路 LSL。双开本机的 GUI v6.0.0-beta.1 时，应使用下面的启动脚本给两个窗口分配独立的 BrainFlow 解压目录。默认双开会争用同一份 `BoardController.dll`，第二个窗口会卡在启动画面。
+每个 OpenBCI GUI 窗口连接一块板并发布一路 LSL。本机 A（你）用 v6.0.0-beta.1 和 COM3，B（受邀者）用 v5.0.8 和 COM4。启动脚本按角色选择版本，并给两个窗口分配独立的 BrainFlow 解压目录。
 
 在项目根目录 PowerShell 启动 A。若 A 已在正常采集，保留该窗口，关闭卡住的 B，直接执行下方 B 的启动命令。
 
@@ -21,13 +21,13 @@
 .\scripts\start_openbci_gui.ps1 -Instance A
 ```
 
-在 A 窗口选择 `LIVE (from Cyton)`、`Serial (from Dongle)`、A 的 COM 口和 8 通道。点击 `Start Session`、`Start Data Stream`，再在 `Networking` 中选 `LSL`、`TimeSeriesRaw` 和类型 `EEG`，把名称设为 `participant_A`，开启 LSL 输出。保持 A 运行，再启动 B：
+在 A 窗口选择 `LIVE (from Cyton)`、`Serial (from Dongle)`、`COM3` 和 8 通道。点击 `Start Session`、`Start Data Stream`，再在 `Networking` 中选 `LSL`、`TimeSeriesRaw` 和类型 `EEG`，把名称设为 `participant_A`，开启 LSL 输出。保持 A 运行，再启动 B。
 
 ```powershell
 .\scripts\start_openbci_gui.ps1 -Instance B
 ```
 
-B 窗口选择 B 的 COM 口并重复配置，LSL 名称用 `participant_B`。F2 程序从这两路 LSL 读取。若使用两套原版 Cyton，同室板/dongle 配对应使用不同无线信道，见 [官方多板说明](https://docs.openbci.com/Cyton/CytonRadioChannel/)。
+B 窗口选择 `COM4` 并重复配置，LSL 名称用 `participant_B`。F2 程序从这两路 LSL 读取。若使用两套原版 Cyton，同室板/dongle 配对应使用不同无线信道。 [官方多板说明](https://docs.openbci.com/Cyton/CytonRadioChannel/)
 
 用下面的命令列出当前可见的流、名字和 ID：
 
@@ -86,7 +86,7 @@ python -m src.sdd.mapping_audition --performance --acquire-only --mode replay --
 
 ## 三轮手动睁闭眼校准（真人待验）
 
-**目的：** `participant_A` 是演出角色和流名，不是个人档案；每场新 A 用自己的当场数据，不继承上一位的校准。B 是固定表演者，但重新佩戴或信号条件变化仍应重校；当前实现每次运行重新采集，不加载历史基线。六通道 EEG energy 与 P3/P4 alpha 用三轮睁闭眼；眨眼用 EOG 安静噪声估阈值，咬肌用 EMG 放松和活动估量程。后两项不属于本命令，不在这一步练习，也不把一次固定阈值当作对所有来宾通用。
+A 和 B 分别使用本场自己的数据校准。六通道 EEG 能量与 P3/P4 alpha 用三轮睁闭眼建立基线。正式双人流程里的眨眼用 CH7 安静段估触发线，咬肌用 CH8 放松和轻咬估量程。
 
 1. 目标参与者佩戴完成并开启自己的 `TimeSeriesRaw` LSL。用 Windows 可按键的终端启动下列命令；另一位可以不在线。测 B 时将 `A`、`--stream-name-a participant_A` 分别换成 `B`、`--stream-name-b participant_B`。
 2. 等文字显示输入 `ready`（默认约 32 秒），由引导者把焦点留在终端，告知参与者睁眼并按第一次空格。之后按屏幕提示完成「睁眼→闭眼」三轮：每个阶段建议先预留约 20 秒，且等屏幕报告有足够有效窗再按空格。最后一段闭眼结束后再按一次空格提交；`Q` 或 `Ctrl+C` 会保留已录数据，但标记为未完成。

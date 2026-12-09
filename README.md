@@ -4,12 +4,12 @@
 
 ```powershell
 $take = Join-Path $PWD "recordings/duet_$(Get-Date -Format yyyyMMdd_HHmmss)"
-python -m src.sdd.mapping_audition --performance --duet --mode live --stream-name-a "participant_B" --stream-name-b "participant_A" --confirm-live-hardware --acquisition-output $take
+python -m src.sdd.mapping_audition --performance --duet --mode live --stream-name-a "participant_A" --stream-name-b "participant_B" --confirm-live-hardware --acquisition-output $take
 # 按 Q 停止后，在同一 PowerShell 运行
 python -m src.sdd.mapping_audition --performance --duet --mode replay --session $take
 ```
 
-流名以实际发布值为准。使用唯一的 source ID 时，可以改用 `--source-id-a` 和 `--source-id-b`。校准按键、停止、录制位置、无声核对与 WAV 导出见 [操作指南](docs/LISTENING_GUIDE.md)。需求、软件验收和现场待验项见 [需求基准](docs/REQUIREMENTS.md) 与 [实现清单](docs/IMPLEMENTATION_PLAN.md)。
+本机 A（你）接 COM3，用 OpenBCI GUI v6.0.0-beta.1 发布 `participant_A`。B（受邀者）接 COM4，用 v5.0.8 发布 `participant_B`。使用唯一的 source ID 时，可以改用 `--source-id-a` 和 `--source-id-b`。校准按键、停止、录制位置、无声核对与 WAV 导出见 [操作指南](docs/LISTENING_GUIDE.md)。需求、软件验收和现场待验项见 [需求基准](docs/REQUIREMENTS.md) 与 [实现清单](docs/IMPLEMENTATION_PLAN.md)。
 
 ## 诊断与单人练习
 

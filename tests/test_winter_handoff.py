@@ -1,3 +1,5 @@
+from contextlib import redirect_stderr
+from io import StringIO
 import unittest
 from unittest.mock import patch
 
@@ -11,7 +13,7 @@ class WinterHandoffTests(unittest.TestCase):
 
     def test_live_and_rehearsal_use_the_single_current_profile(self):
         cases = [
-            ['--mode', 'live', '--stream-name-a', 'participant_B', '--stream-name-b', 'participant_A',
+            ['--mode', 'live', '--stream-name-a', 'participant_A', '--stream-name-b', 'participant_B',
              '--confirm-live-hardware'],
             ['--mode', 'replay', '--remap-performance', '--session', 'saved_take'],
         ]
@@ -23,6 +25,13 @@ class WinterHandoffTests(unittest.TestCase):
         self.assertEqual(self.config['alpha_association']['power_window_seconds'], 1.)
         self.assertEqual(self.config['motive_arp']['phrase_selection'], 'highest_at_bar')
 
+    def test_live_rejects_reversed_named_participants(self):
+        for option, stream in (('--stream-name-a', 'participant_B'), ('--stream-name-b', 'participant_A')):
+            with self.subTest(option=option), redirect_stderr(StringIO()) as stderr:
+                with self.assertRaises(SystemExit):
+                    main(['--performance', '--duet', '--mode', 'live', option, stream])
+                self.assertIn(f'{stream} belongs to Layer', stderr.getvalue())
+
     def test_boundary_samples_latest_energy_and_commits_chord_before_note(self):
         scheduler = PerformanceScheduler(self.config)
         for role in 'AB':
@@ -31,9 +40,9 @@ class WinterHandoffTests(unittest.TestCase):
         engine = scheduler.engine
         engine.set_group('A', 1, .5)
         scheduler.update('B', [0, 0, 1, 0, 0, 0], [True]*6, jaw=0)
-        scheduler.advance(3.3)
+        scheduler.advance(3.99)
         self.assertEqual(engine.states['A'].group, 0)
-        scheduler.advance(3.34)
+        scheduler.advance(4.01)
         self.assertEqual(engine.states['A'].group, 1)
         self.assertEqual(engine.motives.region, 2)
         self.assertEqual(engine.motives.chord, tuple(self.config['groups_A'][1]))
