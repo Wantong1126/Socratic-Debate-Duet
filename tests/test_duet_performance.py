@@ -57,6 +57,53 @@ class DuetCalibrationIntegrationTests(unittest.TestCase):
         self.assertEqual(colours(), [(1001, .75)])
         self.assertEqual(duet.engine.states['A'].brightness, .75)
 
+    def test_b_alpha_preview_plays_its_own_voice_until_body_calibration(self):
+        root = Path(__file__).resolve().parents[1]
+        music = load_performance_config(root/'config/performance.json')
+        for legacy, voice in ((False, 'winterBowedArp'), (True, 'winterGround')):
+            with self.subTest(legacy=legacy):
+                score = []
+                duet = DuetPerformance(load_processing(root/'config/association_check.json'), music,
+                                       8, ReplayComparison(), sound=lambda _, rows: score.extend(rows),
+                                       prompt=lambda *_, **__: None, legacy_b_preview=legacy)
+                duet.role = 'B'
+                duet.raw(0., dict(participant_id='B', sample_rate=250., channels=ROLES, units=['uV']*8,
+                    samples=[[0.]*8], acquisition_quality=dict(mapped_sampled_at=[0.])))
+                duet.alpha_scales['B'] = AlphaScale(16., 144.)
+                duet._new_preview()
+                duet._stage('alpha')
+                quality = dict(stream='', eeg={}, blink='', jaw='', alpha='pending')
+                with patch.object(duet, '_quality', return_value=quality):
+                    duet.tick(0.)
+                    self.assertFalse(score)
+                    quality['alpha'] = ''
+                    for at, power in ((1., 16.), (1.2, 144.)):
+                        duet.signals['B'].posterior = AlphaObservation(at, at-.1, power)
+                        duet.tick(at)
+                    quality['alpha'] = 'stale'
+                    duet.tick(1.4)
+                    node = duet.preview_node
+                    starts = [cmd for _, cmd in score if cmd[0] == 's_new']
+                    self.assertEqual([(cmd[1], cmd[2]) for cmd in starts], [(voice, node)])
+                    self.assertEqual([cmd for _, cmd in score if cmd[2] == 'alphaBrightness'],
+                                     [['n_set', node, 'alphaBrightness', 0.],
+                                      ['n_set', node, 'alphaBrightness', 1.]])
+                    if not legacy:
+                        self.assertNotIn('sensorMuted', starts[0])
+                        notes = [cmd for _, cmd in score if 'noteRegion' in cmd]
+                        self.assertEqual(len(notes), 3)
+                        for cmd in notes:
+                            self.assertEqual(cmd[1], node)
+                            self.assertEqual(cmd[cmd.index('noteRegion')+1], 0)
+                            self.assertAlmostEqual(cmd[cmd.index('beatSeconds')+1], 60/90)
+                    duet.action(1.5, ' ')
+                    self.assertEqual(duet.stage, 'jaw')
+                    self.assertIn([1.5, ['n_set', node, 'transportAlive', 0, 'gate', 0]], score)
+                    self.assertIn([2.5, ['n_free', node]], score)
+                    count = len(score)
+                    duet.tick(2.)
+                    self.assertEqual(len(score), count)
+
     def test_only_latest_a_colour_waits_for_drift_while_b_keeps_changing(self):
         root = Path(__file__).resolve().parents[1]
         music = load_performance_config(root/'config/performance.json')
@@ -109,7 +156,7 @@ class DuetCalibrationIntegrationTests(unittest.TestCase):
             self.assertEqual(duet.signals[role].body['jaw'].config, config['association']['jaw'])
         self.assertEqual(config['association']['blink']['enter_mad'], 8.)
 
-    def test_b_phone_press_in_same_tick_as_logging_does_not_stop_live(self):
+    def test_both_phone_presses_in_same_tick_as_logging_do_not_stop_live(self):
         root = Path(__file__).resolve().parents[1]
         args = SimpleNamespace(confirm_live_hardware=True, stream_name_a='participant_A',
             stream_name_b='participant_B', source_id_a=None, source_id_b=None,
@@ -117,7 +164,12 @@ class DuetCalibrationIntegrationTests(unittest.TestCase):
             performance_config=root/'config/performance.json', seed=8, actions=None,
             synthetic_input=True, no_audio=False, duration=None)
         audio = Mock(last_reply=11.)
-        audio.health.side_effect = lambda: audio.on_challenge('B')
+
+        def dispatch_both():
+            for actor in 'AB':
+                audio.on_challenge(actor)
+
+        audio.health.side_effect = dispatch_both
         with tempfile.TemporaryDirectory() as tmp:
             take = Path(tmp)/'phone'
             with (patch('src.sdd.duet_audio.DuetAudio', return_value=audio),
@@ -126,9 +178,9 @@ class DuetCalibrationIntegrationTests(unittest.TestCase):
                   patch('src.sdd.duet_performance.time.monotonic', side_effect=[10., 11., 11.01, 12., 12.01])):
                 live_duet(args, take)
             rows = [json.loads(line) for line in (take/'records.jsonl').read_text(encoding='utf-8').splitlines()]
-        challenge = next(row for row in rows if row['kind'] == 'challenge')
         tick = next(row for row in rows if row['kind'] == 'tick')
-        self.assertEqual((challenge['t'], challenge['data']['actor']), (tick['t'], 'B'))
+        self.assertEqual([row['data']['actor'] for row in rows
+                          if row['kind'] == 'challenge' and row['t'] == tick['t']], ['A', 'B'])
         self.assertEqual(next(row['data']['reason'] for row in rows if row['kind'] == 'stop'), 'operator')
         self.assertEqual(sorted(row['t'] for row in rows), [row['t'] for row in rows])
 

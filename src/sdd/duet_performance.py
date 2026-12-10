@@ -23,7 +23,7 @@ from .performance import (ROOT, PerformanceEngine, PerformanceScheduler, load_pe
 from .session_recorder import SessionRecorder
 
 ROLES_AB = ('A', 'B')
-FORMAT = 'sdd-duet-2'
+FORMAT = 'sdd-duet-3'
 TICK_SECONDS = .01
 RECOVERY_WARMUP_SECONDS = .5
 TAIL_SECONDS = 24
@@ -31,10 +31,12 @@ REPLAY_LEAD_SECONDS = .25
 
 
 class DuetPerformance:
-    def __init__(self, processing, music, seed, recorder, *, sound, prompt=print, legacy_note_log=False):
+    def __init__(self, processing, music, seed, recorder, *, sound, prompt=print,
+                 legacy_note_log=False, legacy_b_preview=False):
         self.config, self.music = processing, music
         self.recorder, self.sound, self.prompt = recorder, sound, prompt
         self.legacy_note_log = legacy_note_log
+        self.legacy_b_preview = legacy_b_preview
         self.messages = []
         self.at = 0.
         self.role, self.stage, self.stage_at = 'A', None, 0.
@@ -48,6 +50,7 @@ class DuetPerformance:
         self.alpha_scales = {}
         self.last_alpha_sample = {}
         self.preview = PerformanceEngine(music)
+        self.preview_role = 'A'
         self.preview_node = 1002
         self.preview_audible = False
         self.eog_check_since = None
@@ -93,10 +96,13 @@ class DuetPerformance:
             'ready': '按 V 检查一次自然眨眼的 CH7 峰值，按 R 重采咬肌和 EOG，按 Space 继续。',
             'performance': '正式演奏。Q 停止并结束录制。',
         }[stage]
+        if stage == 'alpha' and self.preview_role == 'B':
+            text = '尝试睁眼、闭眼，听你自己的单音如何变亮或变暗。结束后按 Space 开始咬肌校准。'
         self._say(f'{self.role or "A+B"} {stage}: {text}')
 
     def _new_preview(self):
         self.preview = PerformanceEngine(self.music)
+        self.preview_role = 'A' if self.legacy_b_preview else self.role
         self.preview_node += 1
         self.preview_audible = False
         self.alpha_quality = None
@@ -110,7 +116,7 @@ class DuetPerformance:
 
     def _end_preview(self):
         if self.preview_audible:
-            # Fade the association pad before the independent performance nodes.
+            # Fade the preview voice before freeing it.
             self.messages.extend([
                 [self.at, ['n_set', self.preview_node, 'transportAlive', 0, 'gate', 0]],
                 [self.at+1, ['n_free', self.preview_node]],
@@ -261,6 +267,7 @@ class DuetPerformance:
         return level
 
     def _advance_preview(self, quality):
+        voice = self.preview_role
         reason = quality['alpha']
         if reason != self.alpha_quality:
             self.alpha_quality = reason
@@ -273,15 +280,16 @@ class DuetPerformance:
             return
         elif not self.preview_audible:
             self.preview_audible = True
-            self._preview_messages([self.preview.start_voice('A', self.at, alpha_association=True,
-                                                            silent_start=True)])
+            self._preview_messages([self.preview.start_voice(voice, self.at, alpha_association=True,
+                                                            silent_start=voice == 'A')])
             if not self.continuous_alpha:
-                self._preview_messages(self.preview.set_brightness('A', 'normal', self.at))
-            self._preview_messages(self.preview.emit_voicing('A', self.at))
+                self._preview_messages(self.preview.set_brightness(voice, 'normal', self.at))
+            if voice == 'A':
+                self._preview_messages(self.preview.emit_voicing(voice, self.at))
         if self.continuous_alpha:
             level = self._alpha_target(self.role)
             if level is not None:
-                self._preview_messages(self.preview.set_brightness('A', level, self.at))
+                self._preview_messages(self.preview.set_brightness(voice, level, self.at))
             return
         for obs in self.alpha_pending:
             evidence_at = self.detector.update(obs)
@@ -290,7 +298,7 @@ class DuetPerformance:
                 self._say(f'{self.role} alpha → {endpoint}  ({obs.power_uv2:.1f} µV²)')
                 self._record('alpha_transition', dict(participant_id=self.role, endpoint=endpoint,
                     state=self.detector.state, evidence_at=evidence_at, sampled_at=obs.sampled_at))
-                self._preview_messages(self.preview.set_brightness('A', endpoint, self.at))
+                self._preview_messages(self.preview.set_brightness(voice, endpoint, self.at))
         self.alpha_pending.clear()
 
     def _advance_music(self, quality):
@@ -353,6 +361,10 @@ class DuetPerformance:
         quality = {role: self._quality(role) for role in ROLES_AB}
         if self.stage == 'alpha':
             self._advance_preview(quality[self.role])
+            if self.preview_role == 'B' and self.preview_audible:
+                # Play B's first pattern at its reference tempo. Only brightness
+                # follows the participant during the preview.
+                self._preview_messages(self.preview.advance(at))
         elif self.stage == 'ready' and self.eog_check_since is not None:
             blink = self.signals[self.role].body['blink']
             # Use only a valid rolling window wholly inside this prompted check.
@@ -693,7 +705,7 @@ def replay_duet(args, output):
     directory = args.session.resolve()
     metadata = json.loads((directory/'metadata.json').read_text(encoding='utf-8'))
     version = metadata.get('duet_format')
-    if version not in ('sdd-duet-1', FORMAT):
+    if version not in ('sdd-duet-1', 'sdd-duet-2', FORMAT):
         raise ValueError('formal replay requires a --performance --duet live recording')
     if args.remap_performance:
         remap_duet(args, output, directory, metadata)
@@ -712,7 +724,7 @@ def replay_duet(args, output):
 
         duet = DuetPerformance(metadata['config'], metadata['music_config'], metadata['seed'],
                                comparison, sound=sound, prompt=lambda *_, **__: None,
-                               legacy_note_log=version == 'sdd-duet-1')
+                               legacy_note_log=version == 'sdd-duet-1', legacy_b_preview=version != FORMAT)
         origin = time.monotonic()
         actions = duet.replay_actions()
         print(f'DUET REPLAY • {directory} • Q stops realtime playback', flush=True)
