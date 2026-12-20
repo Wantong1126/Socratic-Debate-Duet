@@ -2,12 +2,7 @@
 
 正式双人入口使用 `python -m src.sdd.mapping_audition`。两人完成睁闭眼基线后，轮流用自己的声部试听 alpha 带来的明暗变化。A 听低和弦，B 听弓拉颤音琴单音。正式演奏中，两人的声部各自随本人的 alpha 渐亮渐暗。退出会保存双路原始数据、阶段和音乐事件。
 
-```powershell
-$take = Join-Path $PWD "recordings/duet_$(Get-Date -Format yyyyMMdd_HHmmss)"
-python -m src.sdd.mapping_audition --performance --duet --mode live --stream-name-a "participant_A" --stream-name-b "participant_B" --confirm-live-hardware --acquisition-output $take
-# 按 Q 停止后，在同一 PowerShell 运行
-python -m src.sdd.mapping_audition --performance --duet --mode replay --session $take
-```
+**[正式启动命令与校准步骤](docs/LISTENING_GUIDE.md#正式双人演奏)**。用普通 Windows PowerShell 和项目自带的 Python 环境。
 
 本机 A（你）接 COM3，用 OpenBCI GUI v6.0.0-beta.1 发布 `participant_A`。B（受邀者）接 COM4，用 v5.0.8 发布 `participant_B`。使用唯一的 source ID 时，可以改用 `--source-id-a` 和 `--source-id-b`。校准按键、停止、录制位置、无声核对与 WAV 导出见 [操作指南](docs/LISTENING_GUIDE.md)。需求、软件验收和现场待验项见 [需求基准](docs/REQUIREMENTS.md) 与 [实现清单](docs/IMPLEMENTATION_PLAN.md)。
 
@@ -38,9 +33,9 @@ python -m src.sdd.mapping_audition --performance --mode manual --association-che
 | `src/sonification/`、`sound/` | 协议、持续声部、receiver 和既有音色资源 |
 | `config/` | 处理规则、声音参数和已填事实的接线记录 |
 | `tests/` | 自动检查；不是参与者需要做的动作 |
-| `scripts/dev/` | 两个开发工具：检查声音接收/退出；检查音色是否盖掉明亮度 |
+| `scripts/dev/` | 开发用的声音检查、对比和交接工具 |
 | `reports/sdd_v1/live_sessions/` | 真人 raw，保留原路径和数据 |
 | `reports/sdd_v1/association_validation/` | 最近一次统一检查的验证证据 |
-| `recordings/` | 保留的声音参考，属于数据，不是程序入口 |
+| `recordings/` | 本机双人原始录制、重映射结果和声音参考 |
 
 当前双人演奏和演示共用 Winter 声音设置。旧录制所用的兼容合成器放在 `sound/old/`。彩排重新映射的命令和试听说明见[操作指南](docs/LISTENING_GUIDE.md)，每个声部的音源、音高和触发关系见[声音基准](docs/WINTER_TIMBRE.md)。

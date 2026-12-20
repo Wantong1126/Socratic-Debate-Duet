@@ -29,6 +29,8 @@ ROLE_PATCH_CONTROLS = {
     'eq_db': ('chordEqDb', -12., 0.),
     'delay_highpass_hz': ('delayHighpassHz', 40., 1000.),
     'reverb_highpass_hz': ('reverbHighpassHz', 40., 1000.),
+    'alpha_brightness_range': ('alphaBrightnessRange', 1., 3.),
+    'note_evenness': ('noteEvenness', 0., 1.),
 }
 
 

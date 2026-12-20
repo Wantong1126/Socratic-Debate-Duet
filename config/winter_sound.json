@@ -53,6 +53,7 @@
     },
     "B": {
       "timbre": "bowed_vibraphone", "output_trim": 16.0,
+      "alpha_brightness_range": 3, "note_evenness": 0.6,
       "reverb_mix": 0.20, "reverb_seconds": 3.0, "cutoff_hz": 3200
     }
   },

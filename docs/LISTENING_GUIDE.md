@@ -7,7 +7,15 @@
 | A，你，低和弦 | COM3 | v6.0.0-beta.1 | `participant_A` |
 | B，受邀者，弓拉颤音琴单音 | COM4 | v5.0.8 | `participant_B` |
 
-在两个 GUI 中分别启动 Data Stream 和原始时序 LSL（Networking → LSL → TimeSeriesRaw）。LSL 把板子的原始信号送到演出程序。每路为八通道 µV，CH5/CH6 是 P3/P4，CH7 采眨眼，CH8 采咬肌。运行 `.\scripts\start_openbci_gui.ps1 -Instance A` 或 `-Instance B` 打开对应版本，再在 GUI 内选择串口和流名。旧录制回放按原录制角色读取。
+在两个 GUI 中分别启动 Data Stream 和原始时序 LSL（Networking → LSL → TimeSeriesRaw）。LSL 把板子的原始信号送到演出程序。每路为八通道 µV，CH5/CH6 是 P3/P4，CH7 采眨眼，CH8 采咬肌。普通 Windows PowerShell 即可，两个 GUI 都从这个窗口启动，三个程序都不用管理员权限。先关掉已打开的重复 GUI。下面的执行策略只对两个启动进程生效。
+
+```powershell
+Set-Location -LiteralPath 'D:\sdd-sonification'
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\start_openbci_gui.ps1 -Instance A
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\start_openbci_gui.ps1 -Instance B
+```
+
+按表配置并启动两路原始流。确认两路八通道、单位和接线后，在同一个普通窗口运行以下命令。
 
 ```powershell
 Set-Location -LiteralPath 'D:\sdd-sonification'
@@ -17,6 +25,8 @@ $env:SDD_SCLANG = 'C:\Program Files\SuperCollider-3.14.1\sclang.exe'
 $take = Join-Path $PWD "recordings/duet_$(Get-Date -Format yyyyMMdd_HHmmss)"
 & $py -m src.sdd.mapping_audition --performance --duet --mode live --stream-name-a participant_A --stream-name-b participant_B --confirm-live-hardware --acquisition-output $take
 ```
+
+跟随 A、B 提示按 Space 分段校准。到 ready 可用 V 检查眨眼、R 重采咬肌和眼电。两人完成后进入 performance，按 Q 停止，等程序退出再关闭 GUI。录制保存在 `$take`。
 
 当前彩排、正式演出与重新映射统一读取 `config/performance.json`，它引用 `config/winter_sound.json` 的当前音乐规则。代码和 Python 环境都来自 `D:\sdd-sonification`。预演 A 持续演奏 Fmaj9 低和弦，B 用第一种弹法和固定速度演奏 Fmaj9 的单音。正式 A 使用全部六组和弦。
 

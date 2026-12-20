@@ -59,7 +59,7 @@
     })
 };
 
-~winterBowedVibraphoneTone = { |frequency, target, brightness, ratio, phaseTap, reset=0, from=0|
+~winterBowedVibraphoneTone = { |frequency, target, brightness, ratio, phaseTap, reset=0, from=0, startFraction=0|
     // 按目标音锁定采样。滑音只调播放速度，经过相邻采样的分界时也能连贯。
     var boundaries = Array.fill(~winterSampleRoots.size-1, { |i|
         (~winterSampleRoots[i] * ~winterSampleRoots[i+1]).sqrt
@@ -67,7 +67,8 @@
     var index = Mix(boundaries.collect({ |threshold| target > threshold }));
     var buf = Select.kr(index, ~winterSampleBuffers);
     var rate = frequency.clip(40,1400) / Select.kr(index, ~winterSampleRoots) * BufRateScale.kr(buf) * ratio;
-    var position = Phasor.ar(reset, rate, 0, BufFrames.kr(buf), from);
+    var frames = BufFrames.kr(buf);
+    var position = Phasor.ar(reset, rate, 0, frames, from + (frames * startFraction));
     var recorded = BufRd.ar(1, buf, position, 1, 4);
     var soft = LPF.ar(recorded, ((frequency*4)+650).clip(900,6000));
     if(phaseTap.notNil) { phaseTap.(position) };
@@ -266,17 +267,21 @@
         var phraseEpoch = \phraseEpoch.kr(0);
         var slots = 16, current = \noteSlot.kr(0);
         var color = ~winterBrightness.(), beat = \beatSeconds.kr(2/3);
+        var evenness = \noteEvenness.ir(0);
+        var stableAttack = evenness > 0;
+        var alphaRange = \alphaBrightnessRange.ir(1);
         var attack = Select.kr(region, [0.012,0.006,0.007,0.048,0.003,0.55]);
         var release = Select.kr(region, [0.15,0.32,0.08,0.42,0.065,6.8]);
-        var shade = Select.kr(region, [1.1,1.8,0.43,0.88,2.0,0.92]);
-        var gain = Select.kr(region, [1.0,0.93,1.3,0.93,1.14,0.64]);
+        var shade = (Select.kr(region, [1.1,1.8,0.43,0.88,2.0,0.92]) - 1) * (1-evenness) + 1;
+        var gain = (Select.kr(region, [1.0,0.93,1.3,0.93,1.14,0.64]) - 1) * (1-evenness) + 1;
         var makeTone, neighbor, neighborPitch, neighborPhase = DC.ar(0), dip = 0, dipSlot = 0;
         var tremble = 0, duration, gestureHold = 0;
         var voices, selected, dry, room, sustained, blend = challenge[\blend], start = challenge[\start];
         var capture, sounding, pitch, sampleTarget, pan, level, filterScale, phase;
+        var strength = (\noteStrength.kr(1) - 1) * (1-evenness) + 1;
         if(source == \bowedVibraphone) {
-            makeTone = { |f, dest, tap, reset=0, from=0|
-                ~winterBowedVibraphoneTone.(f, dest, color[0], 1, tap, reset, from)
+            makeTone = { |f, dest, tap, reset=0, from=0, startFraction=0|
+                ~winterBowedVibraphoneTone.(f, dest, color[0]*alphaRange, 1, tap, reset, from, startFraction)
             };
         } {
             var partials = ~winterWeights.(color[0], \woodwind.ir(0));
@@ -297,7 +302,10 @@
             var strike = hit * ((current-slot).abs < 0.5);
             var lane = Latch.kr(region, strike);
             var belongs = (Latch.kr(phraseEpoch, strike)-phraseEpoch).abs < 0.5;
-            var phraseGain = Ramp.kr(belongs, 0.15);
+            // Fade the outgoing phrase and let the new note's envelope
+            // shape its attack, including short notes on the boundary.
+            var phraseGain = Select.kr(stableAttack, [Ramp.kr(belongs, 0.15),
+                LagUD.kr(belongs, ControlDur.ir, 0.15)]);
             var target = Latch.kr(\noteFrequency.kr(440), strike).clip(40,1400);
             var origin = Latch.kr(\glideOrigin.kr(220), strike).clip(40,1400);
             var hold = Latch.kr(\noteHold.kr(0.12), strike).max(0.008);
@@ -309,9 +317,11 @@
             var env = EnvGen.kr(Env.asr(Latch.kr(attack, strike), 1, Latch.kr(release, strike), \sine), keyDown);
             var tone, panned, pos = DC.ar(0), dest = target, filterScale = Latch.kr(shade, strike);
             var pan = Latch.kr(\notePan.kr(0), strike);
-            var level = Latch.kr(\noteStrength.kr(1) * gain, strike);
+            var level = Latch.kr(strength * gain, strike);
             pan = pan + SinOsc.kr(0.021 + (slot*0.0007), slot*1.7, 0.028);
-            tone = makeTone.(freq, target, { |position| pos = position });
+            // A new bow starts in a steady part of the sample. A challenged
+            // note continues from its current playback head.
+            tone = makeTone.(freq, target, { |position| pos = position }, strike*stableAttack, 0, stableAttack*0.45);
             if(blinkEnabled) {
                 var bend = dip * ((dipSlot-slot).abs < 0.5);
                 var onNeighbor = A2K.kr(bend) > 0.5;
@@ -335,7 +345,7 @@
         pitch = capture.(\freq, \noteFrequency.kr(440));
         sampleTarget = capture.(\dest, \noteFrequency.kr(440));
         pan = capture.(\pan, \notePan.kr(0));
-        level = capture.(\level, \noteStrength.kr(1) * gain);
+        level = capture.(\level, strength * gain);
         filterScale = capture.(\shade, shade);
         // Continue from the selected sample's read head. The normal slot can
         // now be reused without moving or re-attacking the sustained note.

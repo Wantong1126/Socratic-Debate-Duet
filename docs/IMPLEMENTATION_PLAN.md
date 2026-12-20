@@ -38,7 +38,7 @@
 
 状态：已实现并通过软件、NRT 与实时入口验证；扬声器听感待作者验收。详见 [F1 验收说明](F1_ACCEPTANCE.md)。
 
-实现证据：`src/sdd/performance.py` 的独立 ParticipantState / PerformanceEngine，`config/performance.json` 与 `config/first_live.json` 的六组 A/B 音乐材料，现有 harmonic-field 核心的可选高音带宽限制与 B 短包络。现有入口 `--performance --mode manual` 进入同一音乐引擎；`--render-performance` 使用完全相同 score 和 SynthDef 离线导出。固定音乐控制仅用于 F1，不声称双路 EEG、校准或概率映射已经完成。
+实现证据：`src/sdd/performance.py` 的独立 ParticipantState / PerformanceEngine，`config/performance.json` 引用的 `config/winter_sound.json` 的六组 A/B 音乐材料，现有 harmonic-field 核心的可选高音带宽限制与 B 短包络。现有入口 `--performance --mode manual` 进入同一音乐引擎；`--render-performance` 使用完全相同 score 和 SynthDef 离线导出。固定音乐控制仅用于 F1，不声称双路 EEG、校准或概率映射已经完成。
 
 本轮验证：4 项新测试、32 项原映射/协议回归通过；修改前后同 score 渲染及 A/B 单声部渲染成功；48 kHz 双声道、无削波、尾部静音；实际高音 1175 Hz、同和弦明暗谱重心约 385→885→385 Hz；实时引擎启动、播放和正常退出通过。AL-03 的主观反差、MUS-02 的柔和度与共同混音辨识尚需试听。IN-01 的独立数据流仍由 F2 完成，SEL-02 的真实 EMG speed-only 由 F3 完成。
 

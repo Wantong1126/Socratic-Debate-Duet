@@ -1,6 +1,14 @@
 # Sonification architecture
 
-The project keeps one linear responsibility chain. New harmonic work should extend these boundaries instead of creating another acquisition or preprocessing pipeline.
+## 正式双人演出
+
+1. `src/sdd/mapping_audition.py` 解析命令，`duet_performance.py` 管理现场、校准、录制和回放。启动步骤见[操作指南](LISTENING_GUIDE.md)。
+2. `duet_acquisition.py` 接两路原始流。`duet_signals.py` 和 `duet_calibration.py` 配合共享 EEG 处理和个人校准。输入设置见 `config/association_check.json` 和 `config/live_eeg.toml`。
+3. `config/performance.json` 引用 `config/winter_sound.json`。`performance.py` 和 `winter_motives.py` 决定和弦、弹法和时间。`duet_audio.py` 把现场指令发给 SuperCollider，由 `sound/performance_winter.scd` 和弓拉颤音琴采样发声。
+4. `--remap-performance` 用当前配置重算原始数据，保留录制角色与种子，跳过原手机质疑。普通回放使用录制配置。旧音源兼容入口为 `sound/old/performance_winter.scd`。
+5. `sound/winter_demo.scd` 和 `sound/winter_arp.scd` 用于独立演示。手机网页按需另开。测试、开发脚本、历史报告和试听 MP3 都不驱动现场。
+
+## 单项诊断和共享处理模块
 
 ```text
 LSL / acquisition

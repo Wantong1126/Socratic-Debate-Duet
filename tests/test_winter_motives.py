@@ -161,6 +161,31 @@ class MorphingArpTests(unittest.TestCase):
         scheduler.accept_blink('B', dict(event_id='invalid', valid=True, onset_t=.07, t=.08), .08)
         self.assertEqual(scheduler.engine.blinks[-1]['reason'], 'invalid_eog')
 
+    def test_short_note_keeps_its_attack_when_the_phrase_changes(self):
+        from src.sdd.mapping_audition import find_sclang
+        try:
+            find_sclang()
+        except RuntimeError as exc:
+            self.skipTest(str(exc))
+        music = load_current_config()
+        music['roles']['B'].update(delay_mix=0., reverb_mix=0., note_evenness=.6)
+        engine = PerformanceEngine(music)
+        score = [engine.start_voice('B', .02)] + engine.set_brightness('B', .35, .02)
+        for index, at in enumerate((.65, 1.25)):
+            score.append([at, ['n_set', 1001, 'phraseEpoch', index, 'noteSlot', index,
+                'noteFrequency', 440., 'glideOrigin', 440., 'noteHold', .075, 'noteTrigger', 1]])
+        score += [[1.8, ['n_free', 1001]], [2.2, ['c_set', 0, 0]]]
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp)
+            play_scores({'phrase': score}, {}, path, render=True, blink=True, rms_start=.65)
+            rate, audio = wavfile.read(path/'phrase.wav')
+        rms = []
+        for at in (.65, 1.25):
+            attack = audio[round((at+.03)*rate):round((at+.09)*rate)].astype(float)
+            rms.append(np.sqrt(np.mean(attack**2)))
+        self.assertGreater(rms[1], .85*rms[0])
+        self.assertLess(rms[1], 1.15*rms[0])
+
     def test_short_sample_really_sounds_home_lower_home_before_the_next_attack(self):
         from src.sdd.mapping_audition import find_sclang
         try:

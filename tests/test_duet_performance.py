@@ -41,6 +41,11 @@ class DuetCalibrationIntegrationTests(unittest.TestCase):
         starts = duet.music_scheduler.start(duet.at)
         self.assertEqual([('continuousBrightness' in m, m[1]) for _, m in starts],
                          [(True, 'winterGround'), (True, 'winterBowedArp')])
+        self.assertNotIn('alphaBrightnessRange', starts[0][1])
+        b_start = starts[1][1]
+        self.assertEqual(b_start[b_start.index('alphaBrightnessRange')+1],
+                         music['roles']['B']['alpha_brightness_range'])
+        self.assertEqual(b_start[b_start.index('noteEvenness')+1], music['roles']['B']['note_evenness'])
         quality = {role: dict(energy=[1.]*6, eeg=dict.fromkeys(ROLES[:6], ''), amount=0., blink='', alpha='')
                    for role in 'AB'}
         for role in 'AB':
