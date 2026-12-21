@@ -85,18 +85,37 @@ class PerformanceTests(unittest.TestCase):
         self.assertEqual(controls['chordAttack'], 2)
         self.assertEqual(controls['outputTrim'], 17.)
         self.assertEqual(controls['rolePeakLimit'], .42)
+        self.assertEqual(controls['pipeMix'], config['roles']['A']['pipe_mix'])
+        self.assertEqual(controls['pipeAir'], config['roles']['A']['pipe_air'])
+        self.assertNotIn('bowedLevelComp', controls)
+        self.assertNotIn('echoStability', controls)
         b = PerformanceEngine(config).start_voice('B', 0)[1]
         self.assertNotIn('delayMix', b)
         self.assertNotIn('normalizeChord', b)
         b_controls = dict(zip(b[5::2], b[6::2]))
         self.assertEqual(b_controls['resonanceQ'], 1.1)
+        self.assertNotIn('pipeMix', b_controls)
+        self.assertNotIn('pipeAir', b_controls)
+        self.assertEqual(b_controls['bowedLevelComp'], config['roles']['B']['bowed_level_compensation'])
+        self.assertEqual(b_controls['echoStability'], config['roles']['B']['echo_stability'])
+
+    def test_saved_winter_profiles_do_not_acquire_new_synth_controls(self):
+        config = load_current_config()
+        for role, keys in [('A', ('pipe_mix', 'pipe_air')), ('B', ('bowed_level_compensation', 'echo_stability'))]:
+            for key in keys:
+                del config['roles'][role][key]
+        engine = PerformanceEngine(config)
+        for role in 'AB':
+            message = engine.start_voice(role, 0, silent_start=True)[1]
+            self.assertTrue({'pipeMix', 'pipeAir', 'bowedLevelComp', 'echoStability'}.isdisjoint(message))
 
     def test_rejects_invalid_role_patch_controls(self):
         import tempfile
 
         for key, value in (('slot_gain', 1.1), ('eq_rq', 0), ('eq_db', 1),
                            ('delay_highpass_hz', float('nan')), ('reverb_highpass_hz', 0),
-                           ('resonance_q', .2), ('normalize_chord', 1)):
+                           ('resonance_q', .2), ('normalize_chord', 1),
+                           ('pipe_air', -0.1), ('pipe_mix', 1.1)):
             config = copy.deepcopy(self.config)
             config['roles']['A'][key] = value
             with self.subTest(key=key), tempfile.TemporaryDirectory() as directory:

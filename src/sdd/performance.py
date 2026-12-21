@@ -31,6 +31,10 @@ ROLE_PATCH_CONTROLS = {
     'reverb_highpass_hz': ('reverbHighpassHz', 40., 1000.),
     'alpha_brightness_range': ('alphaBrightnessRange', 1., 3.),
     'note_evenness': ('noteEvenness', 0., 1.),
+    'pipe_mix': ('pipeMix', 0., 1.),
+    'pipe_air': ('pipeAir', 0., 1.),
+    'bowed_level_compensation': ('bowedLevelComp', 0., 1.),
+    'echo_stability': ('echoStability', 0., 1.),
 }
 
 

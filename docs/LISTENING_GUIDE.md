@@ -30,7 +30,15 @@ $take = Join-Path $PWD "recordings/duet_$(Get-Date -Format yyyyMMdd_HHmmss)"
 
 当前彩排、正式演出与重新映射统一读取 `config/performance.json`，它引用 `config/winter_sound.json` 的当前音乐规则。代码和 Python 环境都来自 `D:\sdd-sonification`。预演 A 持续演奏 Fmaj9 低和弦，B 用第一种弹法和固定速度演奏 Fmaj9 的单音。正式 A 使用全部六组和弦。
 
-**质疑对方**　演出运行时，在本机另开一个 PowerShell，按发起人选一条运行。
+### 演出前试听和备用音色
+
+照上面的命令启动就使用新版。A 的低和弦带风管的气音，B 仍是弓拉颤音琴。调整现场音量请用[完整彩排 MP3](../recordings/winter_pipe_20261221/04_Winter_1209.mp3) 或[同一版备用 WAV](../recordings/winter_pipe_20261221/04_Winter_1209.wav)，两份都保留演出音量。先听 4–10 秒的快速上行，再听 20–26 秒的空隙，确认两边都能听清。[短对照和听点](WINTER_TIMBRE.md#12-月-21-日演出试听)只供比较音色。
+
+如果本场想用改动前的声音，在启动命令末尾加 `--performance-config .\recordings\winter_pipe_20261221\original.json`。这个文件是本机原版配置的副本，下一场省略参数就回到新版。程序在启动时读配置，演出中切换需要按 Q 退出、另建录制目录并重新校准，建议在校准前选好。
+
+### 质疑对方
+
+演出运行时，在本机另开一个 PowerShell，按发起人选一条运行。
 
 ```powershell
 Set-Location -LiteralPath 'D:\sdd-sonification'

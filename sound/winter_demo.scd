@@ -50,6 +50,7 @@ if(~winterRegion.isNil) {
         s.sync;
         a = Synth(\winterDemoA, [\chordEnabled, 0, \continuousBrightness, 1, \liminalMix, 1,
             \normalizeChord, 1, \chordSlotGain, ground["slot_gain"].asFloat,
+            \pipeMix, (ground["pipe_mix"] ? 0).asFloat, \pipeAir, (ground["pipe_air"] ? 0).asFloat,
             \outputTrim, (ground["output_trim"] ? cfg["output_trim"]).asFloat,
             \delayMix, ground["delay_mix"].asFloat, \delayHighpassHz, ground["delay_highpass_hz"].asFloat,
             \reverbHighpassHz, ground["reverb_highpass_hz"].asFloat, \chordEqRq, ground["eq_rq"].asFloat,
@@ -60,6 +61,10 @@ if(~winterRegion.isNil) {
             \cutoffHz, ground["cutoff_hz"].asFloat, \reverbMix, ground["reverb_mix"].asFloat,
             \reverbTime, ground["reverb_seconds"].asFloat], s);
         b = Synth(\winterDemoB, [\continuousBrightness, 1, \outputTrim, melody["output_trim"].asFloat,
+            \alphaBrightnessRange, (melody["alpha_brightness_range"] ? 1).asFloat,
+            \noteEvenness, (melody["note_evenness"] ? 0).asFloat,
+            \bowedLevelComp, (melody["bowed_level_compensation"] ? 0).asFloat,
+            \echoStability, (melody["echo_stability"] ? 0).asFloat,
             \rolePeakLimit, cfg["role_peak_limit"].asFloat, \resonanceQ, cfg["resonance_q"].asFloat,
             \cutoffHz, melody["cutoff_hz"].asFloat, \reverbMix, melody["reverb_mix"].asFloat,
             \reverbTime, melody["reverb_seconds"].asFloat, \beatSeconds, beatSeconds], s);

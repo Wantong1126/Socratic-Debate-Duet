@@ -59,6 +59,21 @@
     })
 };
 
+// Keep the moving sine chord. A quiet, steadier first three partials carry
+// the pitch through a trough in the beating, especially at high alpha.
+~winterPipePartials = { |partials, brightness, mix|
+    var body = [0.115 + (0.115 * brightness), 0.088, 0.108, 0, 0, 0];
+    var voiced = (partials * [1, 1, 1, 0.90, 0.76, 0.66]) + body;
+    partials + ((voiced - partials) * mix)
+};
+
+// One wind supply. The low and middle pipes of each sounding chord colour
+// the air separately, so the old wind can die away on its own pitches.
+~winterPipeWind = { |noise, bass, middle|
+    var centers = [bass * 3, middle * 5, middle * 9].clip(160, 2150);
+    BPF.ar(noise, centers, [0.15, 0.22, 0.35], [0.95, 0.9, 0.63]).sum
+};
+
 ~winterBowedVibraphoneTone = { |frequency, target, brightness, ratio, phaseTap, reset=0, from=0, startFraction=0|
     // 按目标音锁定采样。滑音只调播放速度，经过相邻采样的分界时也能连贯。
     var boundaries = Array.fill(~winterSampleRoots.size-1, { |i|
@@ -71,8 +86,13 @@
     var position = Phasor.ar(reset, rate, 0, frames, from + (frames * startFraction));
     var recorded = BufRd.ar(1, buf, position, 1, 4);
     var soft = LPF.ar(recorded, ((frequency*4)+650).clip(900,6000));
+    // Above 1 the colour control extrapolates past the original recording.
+    // Approximate dB per extra unit, from playing the A2, G3 and A4 loops
+    // across their registers. Keep the same correction through a glide.
+    var excess = (brightness - 1).max(0) * Select.kr(index, [3.6, 2.55, 2.0]);
+    var trim = (excess.neg * \bowedLevelComp.ir(0).clip(0,1)).dbamp;
     if(phaseTap.notNil) { phaseTap.(position) };
-    soft + ((recorded-soft) * brightness)
+    (soft + ((recorded-soft) * brightness)) * trim
 };
 
 ~winterFilter = { |tone, cutoff|
@@ -157,10 +177,12 @@
         var color = ~winterBrightness.();
         var cutoff = \cutoffHz.kr(1800) * color[1];
         var ratios = Array.fill(6, { |n| ~winterDrift.(n, \driftAmount.kr(1).clip(0,1)) });
-        var partials = ~winterWeights.(color[0]) * ~winterBeating.(ratios);
+        var pipe = \pipeMix.ir(0).clip(0,1), air = \pipeAir.ir(0).clip(0,1) * pipe;
+        var partials = ~winterPipePartials.(~winterWeights.(color[0]) * ~winterBeating.(ratios), color[0], pipe);
         var knee = 500 + (480 * color[0]);
-        // 中心 2449 Hz，半功率带宽约 1500–4000 Hz。音量在下方由力度和包络继续衰减。
-        var breath = BPF.ar(PinkNoise.ar, 2449, 1.02) * \breathLevel.kr(0.075).clip(0,0.15);
+        // Saved takes with no pipe controls retain their original 2449 Hz breath.
+        var wind = PinkNoise.ar;
+        var breath = BPF.ar(wind, 2449, 1.02) * \breathLevel.kr(0.075).clip(0,0.15) * (1-pipe);
         var trigger = Changed.kr(bank).max(\chordTrigger.tr(0)) * \chordEnabled.kr(1) * gate;
         var morph = \voicingCrossfade.kr(1.3).max(0.008);
         var step = 0, lowest = 0, epoch, roomLevel = 1, count, current, attack, release;
@@ -194,7 +216,17 @@
             var env = EnvGen.kr(Env.adsr(Latch.kr(attack, hit), 2, 0.9, release, curve: \sine),
                 active * gate * (count > 0));
             var contour = EnvGen.kr(Env([0,1,0.3], [1.2,2.5], \sine), hit);
+            // Open the air before the chord blooms. Neither the five rapid
+            // blink steps nor a challenge return is a new breath.
+            var inlet = EnvGen.kr(Env.perc(0.12, 0.76, curve: \sine), hit * (1-step) * (1-challenge[\resume]));
+            var opening = env.max(0).sqrt;
+            // Square root of the sine crossfade keeps uncorrelated chords
+            // from losing power halfway through a change.
+            var level = env + ((opening-env) * pipe);
+            var airEnv = level + (1.35 * opening.sqrt * inlet);
+            var windGain = strength * weights.abs.sum.clip(0,1);
             var handoff = 1, tone, panned, tones, lane = Latch.kr(middleLane, hit);
+            var middleHz = Select.kr(lane, pitches);
             // A's channel chords have four to six notes in every playback mode.
             tones = Array.fill(6, { |n|
                 // A high chord tone keeps its fundamental and contributes fewer bright upper partials.
@@ -203,14 +235,14 @@
             });
             tone = Mix(tones) * 0.5;
             tone = ~winterFilter.(tone, cutoff * (1 + (contour * 0.3)));
-            // 气流与音共用起落包络；弱奏的气流额外变轻。全层共用一个带通粉噪声源。
-            tone = tone + (breath * strength * (0.3 + (0.7 * contour)) * weights.abs.sum.clip(0,1));
+            tone = (tone + (breath * windGain * (0.3 + (0.7 * contour)))) * level;
+            tone = tone + (~winterPipeWind.(wind, pitches[0], middleHz) * windGain * air * airEnv);
             if(blinkEnabled) { handoff = Ramp.kr((Latch.kr(epoch, hit)-epoch).abs < 0.5, 0.032) };
             handoff = handoff * ((Latch.kr(resumeEpoch, hit)-resumeEpoch).abs < 0.5);
-            panned = Pan2.ar(tone * env * strength * gain * handoff, (slot%3-1)*0.25);
+            panned = Pan2.ar(tone * strength * gain * handoff, (slot%3-1)*0.25);
             [panned, panned * Latch.kr(lowest, hit), (env + (0.00001*active)) * strength * handoff,
                 Pan2.ar(Select.ar(lane, tones) * 0.5 * strength * gain, (slot%3-1)*0.25),
-                Select.kr(lane, pitches)]
+                middleHz]
         });
         raw = Mix(voices.collect(_[0]));
         lift = Mix(voices.collect(_[1]));
@@ -236,7 +268,17 @@
     var back = LocalIn.ar(2);
     var send = dry.sum * 0.55;
     var times = Lag.kr(beat.clip(0.16, 2), 0.3) * [0.375, 0.625];
-    var echo = DelayC.ar([send + (back[1]*0.36), back[0]*0.78], 1.3, times);
+    // Move the silent tap to the new tempo, then crossfade. A continuously
+    // moving read head alone can turn a jaw movement into a large pitch sweep.
+    var stable = \echoStability.ir(0).clip(0,1);
+    var flip = ToggleFF.kr(Impulse.kr(5));
+    var fade = VarLag.kr(flip, 0.14, warp: \sine);
+    var input = [send + (back[1]*0.36), back[0]*0.78];
+    var taps = [1-flip, flip].collect { |update|
+        var locked = Latch.kr(times, update).max(0.06);
+        DelayC.ar(input, 1.3, times + ((locked-times) * stable))
+    };
+    var echo = taps[0] + ((taps[1]-taps[0]) * fade);
     var direct, octave, wet;
     echo = LPF.ar(HPF.ar(echo, \delayHighpassHz.kr(240)), 4600);
     LocalOut.ar(echo);

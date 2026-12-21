@@ -47,6 +47,7 @@
       "delay_highpass_hz": 220,
       "reverb_highpass_hz": 240,
       "slot_gain": 0.8, "normalize_chord": true,
+      "pipe_mix": 1.0, "pipe_air": 0.56,
       "eq_rq": 1.8, "eq_db": -4.0, "resonance_q": 0.9,
       "reverb_mix": 0.19, "reverb_seconds": 3.5, "cutoff_hz": 2200,
       "attack_seconds": 2.0, "release_seconds": 2.2
@@ -54,6 +55,8 @@
     "B": {
       "timbre": "bowed_vibraphone", "output_trim": 16.0,
       "alpha_brightness_range": 3, "note_evenness": 0.6,
+      "bowed_level_compensation": 0.7,
+      "echo_stability": 1.0,
       "reverb_mix": 0.20, "reverb_seconds": 3.0, "cutoff_hz": 3200
     }
   },

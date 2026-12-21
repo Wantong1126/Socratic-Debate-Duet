@@ -1,10 +1,15 @@
 from contextlib import redirect_stderr
 from io import StringIO
+from pathlib import Path
+import tempfile
 import unittest
 from unittest.mock import patch
 
-from src.sdd.performance import ROOT, PerformanceEngine, PerformanceScheduler, load_performance_config
-from src.sdd.mapping_audition import main
+import numpy as np
+from scipy.io import wavfile
+
+from src.sdd.performance import ROOT, PerformanceEngine, PerformanceScheduler, load_performance_config, play_scores
+from src.sdd.mapping_audition import find_sclang, main
 
 
 class WinterHandoffTests(unittest.TestCase):
@@ -116,6 +121,54 @@ class WinterHandoffTests(unittest.TestCase):
         engine.emit_voicing('A', 0)
         engine.set_group('A', 1, .1)
         self.assertEqual(engine.states['A'].group, 1)
+
+    def test_wind_follows_chord_and_brightness_keeps_bow_dynamics_in_range(self):
+        try:
+            find_sclang()
+        except RuntimeError as exc:
+            self.skipTest(str(exc))
+        # Repeat one chord from the same oscillator phases, without the room.
+        # Subtracting the two pipe passes isolates the wind, including its onset.
+        score = []
+        self.config['roles']['A']['reverb_mix'] = 0.
+        for start, air in [(0., 0.), (8., self.config['roles']['A']['pipe_air'])]:
+            self.config['roles']['A']['pipe_air'] = air
+            engine = PerformanceEngine(self.config, selection_seed=8)
+            # Avoid exact block boundaries where score rounding could shift
+            # oscillator startup by 64 samples relative to the chord hit.
+            score.append(engine.start_voice('A', start+.125, silent_start=True))
+            score += engine.set_brightness('A', .12, start+.125)
+            score += engine.set_group('A', 0, start+.625)
+            score += [[start+5., ['n_set', 1000, 'gate', 0]], [start+7.8, ['n_free', 1000]]]
+
+        self.config['roles']['B'].update(delay_mix=0., reverb_mix=0.)
+        score.append(engine.start_voice('B', 16.02))
+        for i, at in enumerate((16.05, 18.05)):
+            score += engine.set_brightness('B', float(i), at)
+            score.append([at+.7, ['n_set', 1001, 'noteSlot', i, 'noteFrequency', 440.,
+                                  'noteHold', .5, 'noteTrigger', 1]])
+        score += [[20., ['n_set', 1001, 'gate', 0]], [21., ['c_set', 0, 0]]]
+        with tempfile.TemporaryDirectory() as tmp:
+            play_scores({'voices': score}, {}, Path(tmp), render=True, blink=True)
+            rate, audio = wavfile.read(Path(tmp)/'voices.wav')
+        mono = audio.mean(axis=1) / 2**31
+        chord, pipe = mono[:8*rate], mono[8*rate:16*rate]
+        self.assertLess(abs(pipe[:int(.625*rate)]).max(), 1e-5)
+        self.assertLess(abs(pipe[int(7.5*rate):]).max(), 1e-5)
+        breath = pipe - chord
+        sustain = slice(2*rate, 5*rate)
+        fraction = breath[sustain].std() / chord[sustain].std()
+        self.assertTrue(.01 < fraction < .10, fraction)
+        onset = slice(round(.72*rate), round(1.1*rate))
+        self.assertGreater(breath[onset].std() / chord[onset].std(), fraction)
+
+        # A louder top end must still sound like a colour change on the same note.
+        dark, bright = [mono[round(t*rate):round((t+.3)*rate)] for t in (16.8, 18.8)]
+        self.assertLess(abs(20*np.log10(bright.std()/dark.std())), 4.)
+        def upper_fraction(note):
+            power = abs(np.fft.rfft(note * np.hanning(len(note))))**2
+            return power[np.fft.rfftfreq(len(note), 1/rate) > 1200].sum() / power.sum()
+        self.assertGreater(upper_fraction(bright), 2*upper_fraction(dark))
 
 
 if __name__ == '__main__':
