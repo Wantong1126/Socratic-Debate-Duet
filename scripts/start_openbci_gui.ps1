@@ -4,7 +4,8 @@ param(
     [ValidateSet('A', 'B')]
     [string]$Instance,
 
-    [string]$GuiDirectory
+    [string]$GuiDirectory,
+    [switch]$ArtOnly
 )
 
 $ErrorActionPreference = 'Stop'
@@ -20,6 +21,15 @@ $java = Join-Path $appDirectory 'java\bin\javaw.exe'
 $libraryDirectory = Join-Path $appDirectory 'lib'
 $nativeDirectory = Join-Path ([System.IO.Path]::GetTempPath()) "OpenBCI_GUI_JNA_$Instance"
 [void][System.IO.Directory]::CreateDirectory($nativeDirectory)
+$classPath = Join-Path $libraryDirectory '*'
+if ($ArtOnly) {
+    $python = Join-Path $PSScriptRoot '..\.venv\Scripts\python.exe'
+    $art = Join-Path $nativeDirectory ('art-' + [guid]::NewGuid().ToString('N'))
+    & $python (Join-Path $PSScriptRoot 'art_logger.py') (Join-Path $libraryDirectory 'OpenBCI_GUI.jar') $art
+    if ($LASTEXITCODE -ne 0) { throw 'Cannot disable GUI recording. Stopped.' }
+    $classPath = (Join-Path $art 'art-logger.jar') + ';' + $classPath
+    Write-Output 'Art mode: GUI data logging disabled. Select no SD writing and BrainFlow None.'
+}
 
 # BrainFlow extracts fixed DLL names into jna.tmpdir. Each GUI needs its own folder.
 $javaArguments = @(
@@ -27,7 +37,7 @@ $javaArguments = @(
     ('"-Djava.library.path={0}"' -f $libraryDirectory)
     ('"-Djna.tmpdir={0}"' -f $nativeDirectory)
     '-cp'
-    ('"{0}"' -f (Join-Path $libraryDirectory '*'))
+    ('"{0}"' -f $classPath)
     'OpenBCI_GUI'
 )
 

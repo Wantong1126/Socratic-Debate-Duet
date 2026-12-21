@@ -735,6 +735,7 @@ def main(argv=None):
     parser.add_argument('--inspect', action='store_true')
     parser.add_argument('--render-all', action='store_true')
     parser.add_argument('--performance', action='store_true', help='shared Winter performance engine')
+    parser.add_argument('--recording-test', action='store_true', help='30 s duet recording check without sensors')
     parser.add_argument('--duet', action='store_true', help='formal duet calibration, performance, and raw replay')
     parser.add_argument('--remap-performance', action='store_true',
                         help='duet replay with current settings, starting audio at the recorded performance')
@@ -750,7 +751,7 @@ def main(argv=None):
     parser.add_argument('--source-id-b', help='explicit participant B LSL source_id')
     parser.add_argument('--stream-name-a', help='participant A LSL stream name (can disambiguate shared GUI source_id)')
     parser.add_argument('--stream-name-b', help='participant B LSL stream name (can disambiguate shared GUI source_id)')
-    parser.add_argument('--acquisition-output', type=Path, help='new directory for duet raw and input status records')
+    parser.add_argument('--acquisition-output', type=Path, help='new directory for duet recordings')
     parser.add_argument('--render-performance', action='store_true', help='NRT rendering of the same duet engine')
     parser.add_argument('--performance-config', type=Path,
                         help='defaults to config/performance.json for all current performance modes')
@@ -771,6 +772,10 @@ def main(argv=None):
         for role, other in (('A', 'B'), ('B', 'A')):
             if getattr(args, f'stream_name_{role.lower()}') == f'participant_{other}':
                 parser.error(f'Layer {role} uses participant_{role}. participant_{other} belongs to Layer {other}.')
+    if args.recording_test:
+        if args.no_audio or args.synthetic_input or args.actions or args.duration or args.session:
+            parser.error('--recording-test is a standalone audio check')
+        args.mode, args.duet, args.performance = 'live', True, True
     if args.remap_performance and not (args.performance and args.duet and args.mode == 'replay'):
         parser.error('--remap-performance requires --performance --duet --mode replay')
     if args.performance_config is None:

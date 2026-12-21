@@ -2,6 +2,7 @@
 from collections import Counter, deque
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack
+from tempfile import TemporaryDirectory
 from dataclasses import asdict
 from pathlib import Path
 import hashlib
@@ -490,16 +491,21 @@ def live_duet(args, output):
     source = dict(mode=raw_mode, real_eeg=not args.synthetic_input, bindings=selectors,
                   scripted_actions=bool(actions))
     with ExitStack() as stack:
-        recorder = stack.enter_context(SessionRecorder(output, session_id='duet-'+uuid.uuid4().hex,
-                config=processing, code_version=_recording_version(music), seed=seed, source=source,
-            monotonic_origin=0., wall_origin=time.time(), allow_live_recording=True,
-            extra_metadata=metadata))
-        try:
-            audio = None if args.no_audio else DuetAudio(output, music)
-        except (OSError, RuntimeError) as exc:
-            recorder.write('audio_health', 0., dict(state='failed', reason=str(exc)))
-            raise
         pool = stack.enter_context(ThreadPoolExecutor(max_workers=1))
+        if args.synthetic_input:
+            recorder = stack.enter_context(SessionRecorder(output, session_id='duet-'+uuid.uuid4().hex,
+                config=processing, code_version=_recording_version(music), seed=seed, source=source,
+                monotonic_origin=0., wall_origin=time.time(), allow_live_recording=True,
+                extra_metadata=metadata))
+            audio = None if args.no_audio else DuetAudio(output, music)
+        else:
+            from .take import Take
+            from .mapping_audition import find_sclang
+            if args.no_audio:
+                raise ValueError('现场双人演出需要录音，不能使用 --no-audio')
+            recorder = stack.enter_context(Take(output, find_sclang()))
+            work = Path(stack.enter_context(TemporaryDirectory(prefix='ties-')))
+            audio = DuetAudio(work, music, take=recorder)
         if audio:
             stack.callback(audio.close)
         origin = time.monotonic()
@@ -758,6 +764,45 @@ def run_duet(args):
     base = args.acquisition_output if args.mode == 'live' else args.performance_output
     output = Path(base or default/(time.strftime('%Y%m%d_%H%M%S')+'_'+uuid.uuid4().hex[:6])).resolve()
     if args.mode == 'live':
-        live_duet(args, output)
+        if getattr(args, 'recording_test', False):
+            recording_test(args, output)
+        else:
+            live_duet(args, output)
     else:
         replay_duet(args, output)
+
+
+def recording_test(args, output):
+    """Run the same recorder with the existing duet audition, without LSL."""
+    from .duet_audio import DuetAudio
+    from .mapping_audition import find_sclang, keypress
+    from .performance import diagnostic_score, MUSIC_END
+    from .take import Take
+
+    music = load_performance_config(args.performance_config)
+    score = deque(diagnostic_score(music))
+    with ExitStack() as stack:
+        take = stack.enter_context(Take(output, find_sclang()))
+        work = Path(stack.enter_context(TemporaryDirectory(prefix='ties-')))
+        audio = DuetAudio(work, music, take=take)
+        stack.callback(audio.close)
+        print(f'试录中，请持续说话。前 6 秒只有谈话，之后播放原有双人试听。Q 提前结束。{output}', flush=True)
+        start = time.monotonic()
+        take.change('baseline')
+        while True:
+            audio.health()
+            t = time.monotonic()-start
+            if keypress() == 'q' or t >= 6+MUSIC_END+.3:
+                break
+            if t >= 14:
+                take.change('performance')
+            elif t >= 6:
+                take.change('association')
+            rows = []
+            while score and score[0][0] <= t-6:
+                rows.append(score.popleft())
+            if rows:
+                audio.send(t-6, rows)
+            time.sleep(.005)
+        take.change(None)
+    print(f'试录已保存 {output}', flush=True)
