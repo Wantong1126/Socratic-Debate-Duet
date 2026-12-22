@@ -22,8 +22,9 @@ class TestServerCapture(unittest.TestCase):
             self.skipTest(str(exc))
         seconds = 1800 if os.environ.get('TIES_LONG') else 4
         # NRT can run >300x faster than real time. Give the asynchronous
-        # disk writer headroom before SC cycles through the same buffer.
-        buffer = 524288 if seconds > 60 else 16384
+        # disk writer headroom even for the 4 s fixture. A live-sized buffer
+        # can wrap in under 2 ms here, overwriting the initial silence.
+        buffer = 524288
         flush = buffer/RATE + .02
         with tempfile.TemporaryDirectory() as tmp:
             folder = Path(tmp)

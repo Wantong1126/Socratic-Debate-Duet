@@ -33,7 +33,8 @@ REPLAY_LEAD_SECONDS = .25
 
 class DuetPerformance:
     def __init__(self, processing, music, seed, recorder, *, sound, prompt=print,
-                 legacy_note_log=False, legacy_b_preview=False):
+                 legacy_note_log=False, legacy_b_preview=False, immediate_eyes=False):
+        self.immediate_eyes = immediate_eyes
         self.config, self.music = processing, music
         self.recorder, self.sound, self.prompt = recorder, sound, prompt
         self.legacy_note_log = legacy_note_log
@@ -44,6 +45,7 @@ class DuetPerformance:
         self.signals, self.baselines, self.last_quality = {}, {}, {}
         self.alpha_settings = AlphaSettings(**music.get('alpha_association', {}))
         self.eye = self._new_eye()
+        self.next_eye_report = 0.
         self.alpha_observations = []
         self.alpha_pending = []
         self.detector = self.alpha_quality = None
@@ -67,6 +69,8 @@ class DuetPerformance:
         self.jaw_end = sum(duration for _, duration in self.jaw_plan)
         self.eog_end = sum(duration for _, duration in self.jaw_plan[:2])
         self.music_scheduler = PerformanceScheduler(music, seed)
+        self.b_unavailable_since = None
+        self.b_unavailable_seconds = 0.
         self.engine = self.music_scheduler.engine
         self.stopped = False
 
@@ -87,11 +91,13 @@ class DuetPerformance:
 
     def _stage(self, stage):
         self.stage, self.stage_at = stage, self.at
+        self.next_eye_report = self.at + 2
         self.last_alpha_sample.clear()
         self.eog_check_since = None
         self._record('stage', dict(stage=stage, participant_id=self.role))
         text = {
-            'eyes': '等待两个后部通道有效，再按 Space 标记第一轮睁眼。每段收齐后再按 Space。',
+            'eyes': ('按 Space 标记第一轮睁眼。第一段包含预热，等 P3/P4 收齐再切段。' if self.immediate_eyes
+                     else '等待两个后部通道有效，再按 Space 标记第一轮睁眼。每段收齐后再按 Space。'),
             'alpha': '尝试睁眼、闭眼，听音色变化。结束后按 Space 开始咬肌校准。',
             'jaw': '先放松下颌、安静看定一点，采 CH7 的静息基线。看到轻咬提示后再咬。',
             'ready': '按 V 检查一次自然眨眼的 CH7 峰值，按 R 重采咬肌和 EOG，按 Space 继续。',
@@ -100,6 +106,43 @@ class DuetPerformance:
         if stage == 'alpha' and self.preview_role == 'B':
             text = '尝试睁眼、闭眼，听你自己的单音如何变亮或变暗。结束后按 Space 开始咬肌校准。'
         self._say(f'{self.role or "A+B"} {stage}: {text}')
+
+    def _report_eyes(self, at):
+        """Live operator feedback only. The segment validator still owns progress."""
+        current = self.signals.get(self.role)
+        started = self.eye.started is not None
+        count = self.eye._segment(at)['valid_windows']['alpha'] if started else 0
+        minimum = self.eye.minimum_windows
+        self.next_eye_report = at + 5
+        if count >= minimum:
+            self.next_eye_report = math.inf
+            self._say(f'{self.role} P3/P4 ready，本段已收齐。按计划保持到段末再按 Space。')
+            return
+        if not current:
+            detail = '尚未收到数据。检查 OpenBCI 的 Data Stream、Networking → LSL 和流名。'
+        else:
+            eeg = current.eeg
+            state = eeg.status(at)
+            reason = state['reason']
+            if reason == 'filter_settling_or_window_pending':
+                p = eeg.processor
+                left = (p.warmup_samples + p.window_samples - p.total_samples) / current.rate
+                detail = f'已收到数据，预热和第一个分析窗还需约 {math.ceil(max(0., left))} 秒。'
+            elif reason:
+                detail = f'数据中断或时间异常（{reason}），检查数据流。'
+            else:
+                frame = state['feature']
+                problems = [f'{ch}={frame["quality"][ch]}' for ch in ('P3', 'P4') if frame['quality'][ch]]
+                issue = frame['timing_quality'] or ' '.join(problems)
+                if issue:
+                    detail = f'信号异常（{issue}），检查采样时间和 CH5/CH6 接触。'
+                elif not started:
+                    detail = '已收到数据，按 Space 开始睁眼。'
+                else:
+                    detail = '继续保持当前状态。'
+                    self.next_eye_report = at + 1
+        progress = f'本段有效窗口 {count}/{minimum}。' if started else ''
+        self._say(f'{self.role} P3/P4 {progress}{detail}')
 
     def _new_preview(self):
         self.preview = PerformanceEngine(self.music)
@@ -198,7 +241,7 @@ class DuetPerformance:
                 self.eog_normalized_peak = None
                 self._say(f'{self.role} 请在接下来 4 秒内自然眨一次眼。')
         elif key == ' ' and self.stage == 'eyes':
-            if self.eye.started is None:
+            if self.eye.started is None and not self.immediate_eyes:
                 if not current or current.status(at, {})['alpha']:
                     self._say(f'{self.role} 等待有效的 P3/P4 样本。')
                     return
@@ -206,10 +249,14 @@ class DuetPerformance:
                 if not current.eeg.latest or current.eeg.status(at)['reason']:
                     self._say(f'{self.role} 等待 EEG 滤波和分析窗就绪。')
                     return
-            elif self.eye._segment(at)['valid_windows']['alpha'] < self.eye.minimum_windows:
-                self._say(f'{self.role} 本段有效 P3/P4 窗口还未收齐。')
+            elif self.eye.started is not None and self.eye._segment(at)['valid_windows']['alpha'] < self.eye.minimum_windows:
+                if self.immediate_eyes:
+                    self._report_eyes(at)
+                else:
+                    self._say(f'{self.role} 本段有效 P3/P4 窗口还未收齐。')
                 return
             self.eye.advance(self.recorder, at, prompt=self.prompt)
+            self.next_eye_report = at + 1
             if self.eye.done:
                 self._finish_eyes()
         elif key == ' ' and self.stage == 'alpha':
@@ -281,6 +328,8 @@ class DuetPerformance:
             return
         elif not self.preview_audible:
             self.preview_audible = True
+            part = '低和弦' if voice == 'A' else '弓拉颤音琴单音'
+            self._say(f'{self.role} 开始发送{part}。两副耳机应同时听到，Space 会结束试听。')
             self._preview_messages([self.preview.start_voice(voice, self.at, alpha_association=True,
                                                             silent_start=voice == 'A')])
             if not self.continuous_alpha:
@@ -311,6 +360,14 @@ class DuetPerformance:
             scheduler.update(role, status['energy'], [not reason for reason in status['eeg'].values()],
                              status['amount'], eog_valid=not status['blink'])
         self.messages += scheduler.advance(self.at)
+        if scheduler.mode['B'] == 'muted' and self.b_unavailable_since is None:
+            self.b_unavailable_since = self.at
+            issues = '、'.join(dict.fromkeys(quality['B']['eeg'].values()))
+            self._say(f'B 六路脑电暂时都不可用（{issues}），暂停新的单音。')
+        elif scheduler.mode['B'] != 'muted' and self.b_unavailable_since is not None:
+            self.b_unavailable_seconds += self.at - self.b_unavailable_since
+            self.b_unavailable_since = None
+            self._say('B 脑电恢复，等待下一次起音。')
         for role, signals in self.signals.items():
             blink = signals.body['blink']
             deferred = []
@@ -360,7 +417,9 @@ class DuetPerformance:
         if self.stage is None:
             self._stage('eyes')
         quality = {role: self._quality(role) for role in ROLES_AB}
-        if self.stage == 'alpha':
+        if self.stage == 'eyes' and self.immediate_eyes and at >= self.next_eye_report:
+            self._report_eyes(at)
+        elif self.stage == 'alpha':
             self._advance_preview(quality[self.role])
             if self.preview_role == 'B' and self.preview_audible:
                 # Play B's first pattern at its reference tempo. Only brightness
@@ -440,6 +499,9 @@ class DuetPerformance:
             self._record('calibration_summary', self.eye._summary())
         self._end_preview()
         if self.stage == 'performance':
+            pending = at-self.b_unavailable_since if self.b_unavailable_since is not None else 0.
+            self._say(f'合奏 {at-self.stage_at:.1f} 秒，B 六路脑电同时不可用共 '
+                      f'{self.b_unavailable_seconds+pending:.1f} 秒。')
             self.messages += [[at, ['n_set', self.engine.node(role), 'gate', 0]] for role in ROLES_AB]
             # No gesture should fire after gate 0, including queued drift steps.
         self._flush()
@@ -519,7 +581,8 @@ def live_duet(args, output):
         recorder.write('audio_health', 0., dict(state='starting' if audio else 'disabled'))
         print(f'DUET LIVE • Space advances • R retries body calibration • Q stops • {output}', flush=True)
         duet = DuetPerformance(processing, music, seed, recorder,
-                               sound=audio.send if audio else lambda *_: None)
+                               sound=audio.send if audio else lambda *_: None,
+                               immediate_eyes=not args.synthetic_input)
         connections, last_errors = {}, {}
         discovery, next_discovery = None, 0.
         reason = 'operator'
@@ -786,7 +849,8 @@ def recording_test(args, output):
         work = Path(stack.enter_context(TemporaryDirectory(prefix='ties-')))
         audio = DuetAudio(work, music, take=take)
         stack.callback(audio.close)
-        print(f'试录中，请持续说话。前 6 秒只有谈话，之后播放原有双人试听。Q 提前结束。{output}', flush=True)
+        print(f'试录会保存内置话筒和音乐，请说几句话。前 6 秒音乐静音。两人都应听到 '
+              f'6–14 秒低和弦、14–22 秒单音、22–30 秒合奏。Q 提前结束。{output}', flush=True)
         start = time.monotonic()
         take.change('baseline')
         while True:

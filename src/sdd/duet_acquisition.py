@@ -134,6 +134,12 @@ def connect_inputs(bindings, *, clock=time.monotonic, wait_time=5.0, allow_missi
         raise ValueError('each participant requires an explicit stream selector')
     selected = {}
     for participant, selector in selectors.items():
+        # Accept the two GUI spellings for the same performer only.
+        # An explicit exact match always wins, never use discovery order.
+        if (allow_missing and participant in ('A', 'B')
+                and selector.get('stream_name') == 'participant_' + participant
+                and not any(s.name() == selector['stream_name'] for s in streams)):
+            selector = dict(selector, stream_name='participant' + participant)
         matches = [stream for stream in streams if all(value is None or
             getattr(stream, key.replace('stream_name', 'name'))() == value
             for key, value in selector.items())] if allow_missing else streams

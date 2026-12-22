@@ -37,7 +37,9 @@ def devices(sclang):
                                 capture_output=True, timeout=15, check=True)
     except subprocess.SubprocessError as exc:
         raise RuntimeError('SuperCollider 无法枚举设备') from exc
-    return select_devices(result.stdout.decode('utf8', 'replace').splitlines())
+    lines = result.stdout.decode('utf8', 'replace').splitlines()
+    prefix = 'OUT:Windows WASAPI : '
+    return select_devices(lines), {line[len(prefix):].strip() for line in lines if line.startswith(prefix)}
 
 
 def check_boot(log, pair):
@@ -134,9 +136,12 @@ def event(name, sample, role=None):
 class Take:
     """Allow only phase transitions through the live recorder interface."""
     def __init__(self, folder, sclang):
+        from .duet_monitor import HeadphoneMonitor
+
         self.folder = folder
         self.raw_path = folder/'capture.pcm'
-        self.pair = devices(sclang)
+        self.pair, self.outputs = devices(sclang)
+        self.monitor = HeadphoneMonitor()
         print('WASAPI', *self.pair, sep='\n', flush=True)
         self.phase = None
         self.audio = None
@@ -158,6 +163,7 @@ class Take:
             raise
 
     def __enter__(self):
+        self.monitor.open(self.outputs)
         return self
 
     def raw(self, **kwargs):
@@ -213,6 +219,7 @@ class Take:
                 chunk = f.read(min(size-self.size, RATE*WIDTH*2)//WIDTH*WIDTH)
             if chunk:
                 left, right, mic = levels(chunk)
+                self.monitor.check(self.phase, now, max(left, right) >= 32)
                 if mic >= 4:
                     self.last_mic = now
                 if max(left, right) >= 4:
@@ -237,6 +244,7 @@ class Take:
 
     def __exit__(self, typ, value, tb):
         self.api.CloseHandle(self.handle)
+        self.monitor.close()
         if self.raw_path.exists() and self.raw_path.stat().st_size:
             clean = not (typ or self.failed) and self.seen == len(self.markers)
             split(self.folder, self.data, clean)

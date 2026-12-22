@@ -10,6 +10,7 @@ import wave
 import numpy as np
 
 from src.sdd.take import RATE, Take, check_boot, select_devices, split
+from src.sdd.duet_monitor import HeadphoneMonitor
 import ties_sync
 
 
@@ -53,9 +54,50 @@ class TestTake(unittest.TestCase):
         self.folder = Path(tmp.name)/'take'
 
     def recorder(self):
-        with patch('src.sdd.take.devices', return_value=PAIR), patch(
+        with patch('src.sdd.take.devices', return_value=(PAIR, set())), patch(
+                'src.sdd.duet_monitor.HeadphoneMonitor'), patch(
                 'src.sdd.take.mixer', return_value=(Mock(), 1)):
             return Take(self.folder, '')
+
+    def test_headphone_monitor_checks_connected_outputs_and_mute(self):
+        monitor = HeadphoneMonitor()
+        monitor.api = Mock()
+        def name(key, target):
+            target.value = 'USB' if key == b'Bus[0].device.name' else 'Buds'
+            return 0
+        monitor.api.VBVMR_GetParameterStringW.side_effect = name
+        with patch.object(monitor, '_value', side_effect=[-19.7, 0., 1., 1.]), patch('builtins.print') as log:
+            monitor._describe({'USB'})
+        lines = [call.args[0] for call in log.call_args_list]
+        self.assertNotIn('未找到', lines[0])
+        self.assertIn('未找到', lines[1])
+        self.assertIn('-19.7', lines[2])
+        self.assertIn('静音', lines[3])
+
+    def test_music_before_mixer_is_not_proof_of_headphone_output(self):
+        monitor = HeadphoneMonitor()
+        monitor.api = Mock()
+        phase = ('association', 'A')
+        def poll(start, count, incoming, outgoing, music=True):
+            with patch.object(monitor, '_peak', side_effect=[incoming, outgoing]*count):
+                for n in range(count):
+                    monitor.check(phase, start+n*.5, music)
+        with patch('builtins.print') as log:
+            poll(0, 6, 0., 0., music=False)
+            poll(3, 3, 0., 0.)
+            log.assert_not_called()
+            poll(4.5, 3, 0., 0.)
+            poll(6, 4, .5, 0.)
+            poll(8, 4, .5, .03)
+            phase = ('performance', None)
+            poll(10, 2, .5, .03)
+            self.assertEqual([call.args[0] for call in log.call_args_list],
+                             [monitor.messages[k] for k in ('no_input', 'no_output', 'active', 'active')])
+            api = monitor.api
+            with patch.object(monitor, '_peak', side_effect=OSError('unavailable')):
+                monitor.check(phase, 12., True)
+            api.VBVMR_Logout.assert_called_once()
+            self.assertIsNone(monitor.api)
 
     def test_reject_device_fallback(self):
         lines = ['IN:'+PAIR[0], 'OUT:'+PAIR[1]]

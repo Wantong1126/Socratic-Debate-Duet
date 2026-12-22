@@ -133,6 +133,20 @@ class DuetInputTests(unittest.TestCase):
             self.assertEqual(connections['B']['metadata']['uid'], 'uid-B')
             self.assertTrue(all(call.kwargs['recover'] is False for call in inlet.call_args_list))
 
+    def test_live_gui_names_without_underscore_and_exact_priority(self):
+        from src import window_engine as lsl
+        a = FakeStream('participantA', 'openbcigui', 'uid-A')
+        b = FakeStream('participantB', 'openbcigui', 'uid-B')
+        bindings = {role: {'stream_name': 'participant_'+role} for role in 'AB'}
+        with patch.object(lsl, 'list_openbci_lsl', return_value=[b, a]) as streams, patch.object(lsl, 'StreamInlet') as inlet:
+            inlet.return_value.time_correction.return_value = 0
+            live = connect_inputs(bindings, allow_missing=True)
+            self.assertEqual([live[r]['metadata']['uid'] for r in 'AB'], ['uid-A', 'uid-B'])
+            streams.return_value = [a, FakeStream('participant_A', 'openbcigui', 'exact')]
+            live = connect_inputs(bindings, allow_missing=True)
+            self.assertEqual(list(live), ['A'])
+            self.assertEqual(live['A']['metadata']['uid'], 'exact')
+
     def test_existing_entrypoint_live_recording_and_same_input_replay(self):
         c, clock = config(), Clock()
         x, t = samples()

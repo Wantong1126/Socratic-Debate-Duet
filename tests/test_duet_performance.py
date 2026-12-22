@@ -16,6 +16,68 @@ from src.sdd.performance import PerformanceEngine, load_performance_config
 
 
 class DuetCalibrationIntegrationTests(unittest.TestCase):
+    def test_b_loss_summary_counts_only_all_six_unavailable(self):
+        root = Path(__file__).resolve().parents[1]
+        prompt, score = Mock(), []
+        duet = DuetPerformance(load_processing(root/'config/association_check.json'),
+                               load_performance_config(), 8, ReplayComparison(), prompt=prompt,
+                               sound=lambda _, rows: score.extend(rows))
+        duet.role = None
+        duet._stage('performance')
+        duet.music_scheduler.start(0.)
+        good = duet._quality('B')
+        good.update(eeg=dict.fromkeys(ROLES[:6], ''), energy=[1.]*6)
+        bad = duet._quality('B')
+        for at, a, b in [(0., good, good), (.5, good, bad), (1., good, bad),
+                         (2., bad, good), (3., good, bad)]:
+            with patch.object(duet, '_quality', side_effect=[a, b]):
+                duet.tick(at)
+        duet.stop(4.)
+        lines = [call.args[0] for call in prompt.call_args_list]
+        self.assertEqual(sum('暂停新的单音' in line for line in lines), 2)
+        self.assertIn('共 2.5 秒', lines[-1])
+        self.assertIn([.5, ['n_set', 1001, 'sensorMuted', 1]], score)
+        self.assertFalse(any(cmd[1:4] == [1000, 'sensorMuted', 1] for _, cmd in score))
+
+    def test_live_eyes_distinguish_missing_stream_warmup_and_ready(self):
+        root = Path(__file__).resolve().parents[1]
+        cfg = load_processing(root/'config/association_check.json')
+        cfg['analysis'].update(warmup_seconds=1., window_seconds=.5)
+        prompt = Mock()
+        duet = DuetPerformance(cfg, load_performance_config(), 8, ReplayComparison(),
+                               sound=Mock(), prompt=prompt, immediate_eyes=True)
+        duet.tick(0.)
+        duet.action(.1, ' ')
+        duet.tick(1.2)
+        self.assertIn('尚未收到数据', prompt.call_args.args[0])
+        for i in range(40):
+            stamps = 1.3 + (25*i + np.arange(25))/250
+            samples = np.sin(2*np.pi*10*stamps[:, None])*np.arange(1, 9)
+            at = float(stamps[-1])+.001
+            duet.raw(at, dict(participant_id='A', sample_rate=250., channels=ROLES,
+                     units=['uV']*8, samples=samples, acquisition_quality=dict(mapped_sampled_at=stamps)))
+            if i in (1, 15):
+                duet.action(at, ' ')
+                self.assertIn('预热' if i == 1 else '继续保持', prompt.call_args.args[0])
+                self.assertEqual(duet.eye.index, 0)
+            duet.tick(at)
+        self.assertEqual(sum('P3/P4 ready' in call.args[0] for call in prompt.call_args_list), 1)
+        duet.action(at, ' ')
+        self.assertEqual(duet.eye.index, 1)
+        duet.action(at+.1, ' ')
+        self.assertIn('0/2', prompt.call_args.args[0])
+
+    def test_immediate_live_marker_preserves_segment_validation(self):
+        root = Path(__file__).resolve().parents[1]
+        duet = DuetPerformance(load_processing(root/'config/association_check.json'),
+                               load_performance_config(root/'config/performance.json'),
+                               8, ReplayComparison(), sound=Mock(), prompt=Mock(), immediate_eyes=True)
+        duet.tick(0.)
+        duet.action(.1, ' ')
+        self.assertEqual(duet.eye.started, .1)
+        duet.action(.2, ' ')
+        self.assertEqual(duet.eye.index, 0)
+
     def test_continuous_alpha_reaches_the_preview_and_only_its_own_formal_voice(self):
         root = Path(__file__).resolve().parents[1]
         music = load_performance_config(root/'config/performance.json')
