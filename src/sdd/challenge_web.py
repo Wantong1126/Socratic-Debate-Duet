@@ -43,34 +43,34 @@ class Handset:
         self.tickets = {}
         self.lock = threading.Lock()
 
-    def state(self, submitted=None):
+    def state(self):
+        port = self.duet.locate()
+        if not port:
+            return dict(ticket=None)
         with self.lock:
-            port = self.duet.locate()
-            try:
-                seconds = challenge.remaining(self.actor, port) if port else 0.
-                now = time.monotonic()
-                self.tickets = {key: value for key, value in self.tickets.items()
-                                if value[0] > now and value[1] == port}
-                notice = ''
-                if seconds > 0:
-                    self.tickets.clear()
-                elif submitted is not None and submitted in self.tickets:
-                    # Consume every tab's ticket before dispatch, even if the audio ACK is lost.
-                    self.tickets.clear()
-                    status = challenge.press(self.actor, port)[1] if port else 0
-                    if status:
-                        seconds = challenge.remaining(self.actor, port)
-                    else:
-                        notice = '声部未就绪'
-                ticket = None
-                if seconds <= 0:
-                    ticket = secrets.token_urlsafe(16)
-                    self.tickets[ticket] = (time.monotonic()+4, port)
-                return dict(remaining=seconds, ticket=ticket, notice=notice)
-            except OSError:
-                self.duet.lost(port)
-                self.tickets.clear()
-                raise
+            now = time.monotonic()
+            self.tickets = {k: v for k, v in self.tickets.items() if v[0] > now}
+            ticket = secrets.token_urlsafe(16)
+            self.tickets[ticket] = (now + 3, port, time.monotonic_ns())
+            return dict(ticket=ticket)
+
+    def edge(self, ticket, number, action, seq):
+        with self.lock:
+            now = time.monotonic()
+            entry = self.tickets.get(ticket)
+            if not entry or entry[0] <= now:
+                return dict(active=False)
+            _, port, generation = entry
+            if action == 'pulse':
+                self.tickets[ticket] = (now + 3, port, generation)
+        try:
+            active = challenge.send_edge(port, self.actor, generation, number, action, seq)
+            return dict(active=active)
+        except OSError:
+            self.duet.lost(port)
+            with self.lock:
+                self.tickets.pop(ticket, None)
+            raise
 
 
 class HandsetServer(ThreadingHTTPServer):
@@ -123,7 +123,7 @@ class Handler(BaseHTTPRequestHandler):
     def button_request(self, path, write):
         prefix, _, suffix = path.rpartition('/')
         handset = self.server.handsets.get(prefix)
-        if not handset or suffix != ('press' if write else 'state'):
+        if not handset or suffix not in (('down', 'pulse', 'up') if write else ('state',)):
             return self.reply(404, {})
         ticket = None
         if write:
@@ -131,7 +131,16 @@ class Handler(BaseHTTPRequestHandler):
             if not ticket:
                 return self.reply(400, {})
         try:
-            state = handset.state(ticket)
+            if write:
+                number = int(self.headers.get('X-SDD-Number', ''))
+                seq = int(self.headers.get('X-SDD-Seq', ''))
+                if not (0 < number < 2**31 and 0 <= seq < 2**31):
+                    raise ValueError
+                state = handset.edge(ticket, number, suffix, seq)
+            else:
+                state = handset.state()
+        except ValueError:
+            return self.reply(400, {})
         except (OSError, RuntimeError) as exc:
             return self.reply(503, dict(error=str(exc)))
         self.reply(200, state)

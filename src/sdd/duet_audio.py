@@ -1,6 +1,5 @@
 """Realtime transport and process watchdog, independent of sensor quality."""
 from itertools import groupby
-from collections import deque
 import json
 from contextlib import nullcontext
 import socket
@@ -13,7 +12,7 @@ from pythonosc.osc_bundle_builder import OscBundleBuilder
 from pythonosc.osc_message import OscMessage, ParseError
 
 from .mapping_render import sc_atom
-from .challenge import challenge_command, osc_message
+from .challenge import Gestures, challenge_command, osc_message
 from .performance import ROOT, sc_setup, voice_definitions
 
 OSC_LEAD_SECONDS = .06
@@ -78,12 +77,11 @@ class DuetAudio:
         self.log = output/'live.log'
         self.last_ping = self.last_reply = time.monotonic()
         self.formal_nodes = set()
-        self.buttons = {actor: deque() for actor in 'AB'}
-        self.next_button = dict.fromkeys('AB', 0.)
+        self.gestures = Gestures(self._edge)
+        self.last_edge = dict.fromkeys('AB', 0.)
         self.on_challenge = None
         script = output/'live.scd'
-        header = ('(\nvar root, definition, defDirectory, lastPing, controlPort, stop, stopping=false, deadlines;\n'
-                  'deadlines = Dictionary.new;\n'
+        header = ('(\nvar root, definition, defDirectory, lastPing, controlPort, stop, stopping=false;\n'
                   f'root = {sc_atom(str(ROOT))}; defDirectory = {sc_atom(str(output))};\n')
         source = (header+sc_setup(voice_definitions(music).values(), blink=True)+r'''
 s = Server(\duet, NetAddr("127.0.0.1", SERVER_PORT));
@@ -122,21 +120,6 @@ s.waitForBoot({ Routine({
             addr.sendMsg("/duet/control_port", controlPort)
         };
     }, "/duet/discover");
-    OSCdef(\duetChallengeResult, { |msg|
-        var actor = if(msg[1] == 1000, "B", "A");
-        var finish = Main.elapsedTime + msg[6];
-        deadlines[actor] = if(msg[4] == 2, { finish.min(deadlines[actor] ? finish) }, { finish });
-        if(msg[3] > 0) {
-            NetAddr("127.0.0.1", msg[3].asInteger).sendMsg("/duet/challenge/result",
-                if(msg[1] == 1000, "A", "B"), msg[4].asInteger, msg[5])
-        };
-    }, "/winter/challenge", s.addr);
-    OSCdef(\duetReadState, { |msg, when, addr|
-        if((addr.ip == "127.0.0.1") and: {addr.port == controlPort}) {
-            NetAddr("127.0.0.1", msg[2]).sendMsg("/duet/challenge/remaining",
-                ((deadlines[msg[1].asString] ? 0) - Main.elapsedTime).max(0).asFloat);
-        }
-    }, "/duet/read_state");
     SystemClock.sched(0.25, {
         if((Main.elapsedTime-lastPing) > 3) { "DUET_HOST_LOST".postln; stop.value };
         if(stopping) { nil } { 0.25 };
@@ -216,6 +199,20 @@ s.waitForBoot({ Routine({
         command = osc_message('/n_set', [NODE, 'marker', index])
         self.socket.sendto(command.dgram, ('127.0.0.1', self.server))
 
+    def _edge(self, actor, edge):
+        command = challenge_command(actor, edge, live=True)
+        if command[1] not in self.formal_nodes:
+            return False
+        # Separate opposite edges by at least one server block, including taps
+        # received in one health tick. Never queue a future automatic release.
+        now = time.monotonic()
+        at = max(now, self.last_edge[actor] + .004)
+        self.last_edge[actor] = at
+        self.send(now, [[at, command]])
+        if self.on_challenge and edge != 'pulse':
+            self.on_challenge(actor, edge)
+        return True
+
     def health(self):
         now = time.monotonic()
         if self.take:
@@ -227,6 +224,8 @@ s.waitForBoot({ Routine({
         while True:
             try:
                 payload, address = self.socket.recvfrom(2048)
+            except ConnectionResetError:
+                continue  # A local controller closed before its UDP acknowledgement.
             except BlockingIOError:
                 break
             try:
@@ -235,26 +234,14 @@ s.waitForBoot({ Routine({
                 continue
             if address == self.language and msg.address == '/duet/pong':
                 self.last_reply = now
-            elif msg.address == '/duet/challenge' and msg.params in (['A'], ['B']):
-                self.buttons[msg.params[0]].append(address)
-            elif msg.address == '/duet/challenge/state' and msg.params in (['A'], ['B']):
-                query = osc_message('/duet/read_state', [msg.params[0], address[1]])
-                self.socket.sendto(query.dgram, self.language)
-        # A trigger control is sampled once per audio block. Keep simultaneous
-        # requests for one voice distinct so each button gets its own reply.
-        for actor, pending in self.buttons.items():
-            if pending and now >= self.next_button[actor]:
-                address = pending.popleft()
-                command = challenge_command(actor, address[1])
-                if command[1] in self.formal_nodes:
-                    self.send(0., [[0., command]])
-                    if self.on_challenge:
-                        self.on_challenge(actor)
-                else:
-                    target = 'B' if actor == 'A' else 'A'
-                    reply = osc_message('/duet/challenge/result', [target, 0, 0.])
-                    self.socket.sendto(reply.dgram, address)
-                self.next_button[actor] = now + .012
+            elif msg.address == '/duet/gesture' and len(msg.params) == 5:
+                actor, stamp, number, edge, seq = msg.params
+                if (actor in ('A', 'B') and isinstance(stamp, str) and stamp.isdecimal()
+                        and isinstance(number, int) and isinstance(seq, int)
+                        and edge in ('down', 'pulse', 'up')):
+                    active = self.gestures.receive(now, actor, int(stamp), number, edge, seq)
+                    self.socket.sendto(osc_message('/duet/ack', [int(active)]).dgram, address)
+        self.gestures.expire(now)
         if self.process.poll() is not None or now-self.last_reply > 2:
             raise RuntimeError('Winter audio process connection lost')
 
@@ -275,6 +262,9 @@ s.waitForBoot({ Routine({
     def close(self):
         from .mapping_audition import _terminate_receiver
 
+        # The master fade and server shutdown own the sound on stop. Sending a
+        # normal up here would retrigger the current chord during that fade.
+        self.gestures.active.clear()
         try:
             if self.process is not None and self.process.poll() is None:
                 try:

@@ -234,7 +234,7 @@ class DuetCalibrationIntegrationTests(unittest.TestCase):
 
         def dispatch_both():
             for actor in 'AB':
-                audio.on_challenge(actor)
+                audio.on_challenge(actor, 'down')
 
         audio.health.side_effect = dispatch_both
         with tempfile.TemporaryDirectory() as tmp:

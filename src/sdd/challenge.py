@@ -1,5 +1,4 @@
-"""Press A's or B's challenge button on a running local duet."""
-import argparse
+"""Hold Space in this window to challenge the other player."""
 import socket
 import time
 
@@ -14,9 +13,46 @@ def osc_message(address, arguments=()):
     return builder.build()
 
 
-def challenge_command(actor, reply_port=0):
+def challenge_command(actor, edge=None, *, live=False):
     node = {'A': 1001, 'B': 1000}[actor]
-    return ['n_set', node, 'challengePort', reply_port, 'challenge', 1]
+    control = {None: 'challenge', 'down': 'challengeDown', 'up': 'challengeUp',
+               'pulse': 'challengePulse'}[edge]
+    return ['n_set', node, control, 1] + (['challengeLive', int(live)] if edge == 'down' else [])
+
+
+class Gestures:
+    def __init__(self, dispatch):
+        self.dispatch = dispatch
+        self.latest = dict.fromkeys('AB', (0, 0))
+        self.active = {}
+
+    def expire(self, now):
+        for actor, (_, deadline) in list(self.active.items()):
+            if now >= deadline:
+                self.release(actor)
+
+    def release(self, actor):
+        if self.active.pop(actor, None):
+            self.dispatch(actor, 'up')
+
+    def receive(self, now, actor, generation, number, edge, seq):
+        self.expire(now)
+        key = generation, number
+        if key < self.latest[actor]:
+            return False
+        if key > self.latest[actor]:
+            if edge == 'pulse':
+                return False
+            self.release(actor)
+            self.latest[actor] = key
+            if edge == 'down' and self.dispatch(actor, edge):
+                self.active[actor] = (seq, now + .75)
+        elif edge == 'up':
+            self.release(actor)
+        elif edge == 'pulse' and actor in self.active and seq > self.active[actor][0]:
+            self.dispatch(actor, edge)
+            self.active[actor] = (seq, now + .75)
+        return actor in self.active
 
 
 class NoDuet(RuntimeError):
@@ -51,44 +87,65 @@ def discover_port():
         return found.pop()
 
 
-def _request(actor, port, address, response):
-    if port is None:
-        port = discover_port()
+def send_edge(port, actor, generation, number, edge, seq):
+    args = [actor, str(generation), number, edge, seq]
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
-        sock.bind(('127.0.0.1', 0))
-        sock.sendto(osc_message(address, [actor]).dgram, ('127.0.0.1', port))
-        deadline = time.monotonic() + 2
-        while time.monotonic() < deadline:
-            sock.settimeout(max(.001, deadline-time.monotonic()))
-            data, addr = sock.recvfrom(2048)
-            msg = OscMessage(data)
-            if addr[0] == '127.0.0.1' and msg.address == response:
-                return msg.params
-        raise TimeoutError('等待演出电脑确认超时')
-
-
-def press(actor, port=None):
-    return _request(actor, port, '/duet/challenge', '/duet/challenge/result')
-
-
-def remaining(actor, port=None):
-    return _request(actor, port, '/duet/challenge/state', '/duet/challenge/remaining')[0]
+        sock.settimeout(.45)
+        sock.sendto(osc_message('/duet/gesture', args).dgram, ('127.0.0.1', port))
+        data, addr = sock.recvfrom(2048)
+        msg = OscMessage(data)
+        if addr != ('127.0.0.1', port) or msg.address != '/duet/ack':
+            raise OSError('Unexpected gesture reply')
+        return bool(msg.params[0])
 
 
 def main():
+    import argparse
+    import tkinter as tk
+
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--from', dest='actor', choices=('A', 'B'), required=True)
-    parser.add_argument('--port', type=int, help='演出终端显示的本机控制端口')
+    parser.add_argument('--port', type=int)
     args = parser.parse_args()
-    try:
-        target, status, hz = press(args.actor, args.port)
-    except (RuntimeError, OSError) as exc:
-        parser.exit(1, f'未收到演出确认。{exc}\n')
-    if not status:
-        print(f'{target} 声部未就绪')
-    else:
-        action = '开始持续 15 秒' if status == 1 else '持续中，沿用原结束时间'
-        print(f'{target} 留下 {hz:.2f} Hz，{action}')
+    port = args.port or discover_port()
+    window = tk.Tk()
+    window.title('TIES ' + args.actor)
+    tk.Label(window, text=args.actor + ' · 按住空格质疑对方', padx=40, pady=30).pack()
+    generation = str(time.monotonic_ns())
+    number = seq = 0
+    timer = None
+
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+        def send(edge):
+            nonlocal seq
+            seq += 1
+            packet = osc_message('/duet/gesture', [args.actor, generation, number, edge, seq])
+            sock.sendto(packet.dgram, ('127.0.0.1', port))
+
+        def pulse():
+            nonlocal timer
+            send('pulse')
+            timer = window.after(150, pulse)
+
+        def down(event):
+            nonlocal timer, number
+            if timer is None:
+                number += 1
+                send('down')
+                timer = window.after(150, pulse)
+
+        def release(event=None):
+            nonlocal timer
+            if timer is not None:
+                window.after_cancel(timer)
+                timer = None
+                send('up')
+
+        window.bind('<KeyPress-space>', down)
+        window.bind('<KeyRelease-space>', release)
+        window.bind('<FocusOut>', release)
+        window.protocol('WM_DELETE_WINDOW', lambda: (release(), window.destroy()))
+        window.mainloop()
 
 
 if __name__ == '__main__':

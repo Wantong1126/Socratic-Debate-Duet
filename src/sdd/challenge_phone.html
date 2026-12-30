@@ -12,7 +12,7 @@
   button { width: min(83vw, 74vh, 26rem); aspect-ratio: 1; border-radius: 50%;
     border: 2px solid #9ee4c4; background: #b7f2cf; color: inherit;
     font-family: inherit; font-size: clamp(1.35rem, 6vw, 2.6rem); font-weight: 650; line-height: 1.4;
-    box-shadow: 0 0 0 .55rem #20352f; touch-action: manipulation;
+    box-shadow: 0 0 0 .55rem #20352f; touch-action: none; -webkit-touch-callout: none;
     user-select: none; -webkit-tap-highlight-color: transparent }
   button:active:enabled { transform: scale(.98) }
   button:disabled { opacity: 1; background: #233f36; color: #cef1dd; border-color: #587b6c }
@@ -22,72 +22,88 @@
 <script>
 const button = document.querySelector('button');
 const actorPath = location.pathname.replace(/\/+$/, '');
-let ticket = null, deadline = 0, lastRead = 0, notice = '', noticeUntil = 0;
-let controller = null, nextPoll = 0;
-
-function clearState() {
-  ticket = null;
-  deadline = lastRead = noticeUntil = 0;
-}
+let ticket, expires = 0, current, number = 0, version = 0;
 function draw() {
-  const now = performance.now();
-  const fresh = lastRead && now - lastRead < 2500 && navigator.onLine && !document.hidden;
-  const seconds = Math.ceil((deadline - now) / 1000);
-  button.disabled = !fresh || !ticket || seconds > 0 || now < noticeUntil;
-  button.textContent = !fresh ? '连接中' : seconds > 0 ? '对方单音中 · ' + seconds + 's'
-    : now < noticeUntil ? notice : ticket ? '质疑对方' : '连接中';
+  button.disabled = !current && (!ticket || performance.now() >= expires);
+  button.textContent = current ? '质疑中' : button.disabled ? '连接中' : '质疑对方';
 }
-function cancel() {
-  clearTimeout(nextPoll);
-  if (controller) controller.abort();
-  controller = null;
-  clearState();
+async function refresh() {
+  if (current || document.hidden || !navigator.onLine) return;
+  const id = ++version, start = performance.now();
+  try {
+    const response = await fetch(actorPath + '/state', {cache:'no-store'});
+    const state = await response.json();
+    if (version !== id) return;
+    ticket = state.ticket;
+    expires = start + 2200;
+  } catch {
+    if (version === id) ticket = null;
+  }
   draw();
 }
-async function sync(pressTicket = null) {
-  clearTimeout(nextPoll);
-  if (controller) controller.abort();
-  if (document.hidden || !navigator.onLine) { cancel(); return; }
-  const request = new AbortController();
-  controller = request;
-  const timeout = setTimeout(() => request.abort(), 3200);
+async function send(g, edge) {
+  const seq = ++g.seq, started = performance.now();
   try {
-    const response = await fetch(actorPath + (pressTicket ? '/press' : '/state'), {
-      method: pressTicket ? 'POST' : 'GET', cache: 'no-store', signal: request.signal,
-      headers: pressTicket ? {'X-SDD-Ticket': pressTicket} : {}
+    const response = await fetch(actorPath + '/' + edge, {
+      method:'POST', keepalive: edge === 'up',
+      headers:{'X-SDD-Ticket':g.ticket, 'X-SDD-Number':g.number, 'X-SDD-Seq':seq}
     });
-    if (!response.ok) throw Error();
     const state = await response.json();
-    if (request !== controller) return;
-    lastRead = performance.now();
-    deadline = lastRead + state.remaining * 1000;
-    ticket = state.ticket;
-    if (state.notice) { notice = state.notice; noticeUntil = lastRead + 1000; }
+    if (current !== g || seq <= g.ack) return;
+    if (!state.active) return cancel();
+    if (edge === 'pulse') expires = started + 2200;
+    g.ack = seq;
+    g.last = performance.now();
   } catch {
-    if (request === controller) clearState();
-  } finally {
-    clearTimeout(timeout);
-    if (request === controller) {
-      controller = null;
-      draw();
-      nextPoll = setTimeout(() => sync(), 750);
-    }
+    if (current === g && edge === 'down') cancel();
   }
 }
-button.addEventListener('click', () => {
+function release() {
+  const g = current;
+  if (!g) return;
+  current = null;
+  clearInterval(g.timer);
+  send(g, 'up');
   draw();
-  if (button.disabled) return;
-  const current = ticket;
-  clearState();
+  refresh();
+}
+function cancel() {
+  ++version;
+  ticket = null;
+  release();
   draw();
-  sync(current);
-});
-function reconnect() { cancel(); sync(); }
-addEventListener('offline', cancel);
-addEventListener('online', reconnect);
-addEventListener('pagehide', cancel);
-addEventListener('pageshow', reconnect);
-document.addEventListener('visibilitychange', reconnect);
+}
+function begin(source) {
+  draw();
+  if (current || button.disabled) return;
+  ++version;
+  const g = current = {source, ticket, number:++number, seq:0, ack:0, last:performance.now()};
+  send(g, 'down');
+  g.timer = setInterval(() => {
+    if (performance.now() - g.last >= 750) return cancel();
+    if (g.ack) send(g, 'pulse');
+  }, 150);
+  draw();
+}
+button.oncontextmenu = e => e.preventDefault();
+button.onpointerdown = e => {
+  if (current || e.button !== 0 || button.disabled) return;
+  button.setPointerCapture(e.pointerId);
+  begin(e.pointerId);
+};
+for (const name of ['pointerup','pointercancel','lostpointercapture'])
+  button.addEventListener(name, e => { if (current?.source === e.pointerId) release(); });
+button.onkeydown = e => {
+  if (['Space','Enter'].includes(e.code)) {
+    e.preventDefault();
+    if (!e.repeat) begin(e.code);
+  }
+};
+addEventListener('keyup', e => { if (current?.source === e.code) release(); });
+for (const name of ['blur','offline','pagehide']) addEventListener(name, cancel);
+for (const name of ['focus','online','pageshow']) addEventListener(name, refresh);
+document.onvisibilitychange = () => document.hidden ? cancel() : refresh();
+setInterval(refresh, 1000);
 setInterval(draw, 150);
 </script>
 </html>

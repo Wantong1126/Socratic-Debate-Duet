@@ -127,15 +127,20 @@
     XFade2.ar(dry, wet, Lag.kr(\reverbMix.kr(0.4).clip(0,1), 0.03) * 2 - 1)
 };
 
-// Each performance node owns its deadline. TDelay ignores further requests
-// until the first 15 seconds have elapsed, including already bundled events.
+// Keep old recorded one-shot scores readable. Live gestures have a separate
+// watchdog so even a lost localhost release cannot leave a sustained voice.
 ~winterChallenge = { |strike, gate|
-    var request = \challenge.tr(0);
+    var legacy = \challenge.tr(0);
+    var down = \challengeDown.tr(0), up = \challengeUp.tr(0);
+    var pulse = \challengePulse.tr(0);
     var ready = (PulseCount.kr(strike) > 0) * gate;
-    var valid = request * ready;
-    var active = SetResetFF.kr(valid, TDelay.kr(valid, 15) + (gate <= 0)) * gate;
+    var valid = legacy * ready;
+    var old = SetResetFF.kr(valid, TDelay.kr(valid, 15) + (gate <= 0));
+    var expired = (Sweep.kr(down + pulse) >= 0.75) * \challengeLive.kr(0);
+    var held = SetResetFF.kr(down * ready, up + expired + (gate <= 0));
+    var active = old.max(held) * gate;
     var edge = HPZ1.kr(active);
-    (request: request, ready: ready, active: active, start: edge > 0,
+    (active: active, start: edge > 0,
         resume: (edge < 0) * gate, blend: VarLag.kr(active, 0.16, warp: \sine),
         normal: 1 - VarLag.kr(Gate.kr(active, gate), 0.16, warp: \sine))
 };
@@ -151,9 +156,6 @@
 
 ~winterChallengeReply = { |state, frequency|
     var pitch = Latch.kr(frequency, state[\start]);
-    var status = state[\ready] * (2 - state[\start]); // 0 waiting, 1 accepted, 2 already held
-    var remaining = (15 - Sweep.kr(state[\start])).max(0) * state[\active];
-    SendReply.kr(state[\request], '/winter/challenge', [\challengePort.kr(0), status, pitch, remaining]);
     Poll.kr(state[\start], pitch, "WINTER_HELD_HZ");
     Poll.kr(state[\resume], Timer.kr(state[\start] + state[\resume]), "WINTER_RESUME_AFTER_S");
 };

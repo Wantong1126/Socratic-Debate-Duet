@@ -80,7 +80,7 @@ class DuetPerformance:
     def replay_actions(self):
         return {'raw': self.raw, 'tick': lambda at, _: self.tick(at),
                 'operator_action': lambda at, data: self.action(at, data['key']),
-                'challenge': lambda at, data: self.sound(at, [[at, challenge_command(data['actor'])]]),
+                'challenge': lambda at, data: self.sound(at, [[at, challenge_command(data['actor'], data.get('edge'))]]),
                 'stop': lambda at, _: self.stop(at)}
 
     def _record(self, kind, data):
@@ -575,8 +575,8 @@ def live_duet(args, output):
         if audio:
             # health() dispatches synchronously within this tick. Use the same
             # timestamp for its button events and the raw data/actions that follow.
-            audio.on_challenge = lambda actor: recorder.write(
-                'challenge', at, dict(actor=actor))
+            audio.on_challenge = lambda actor, edge: recorder.write(
+                'challenge', at, dict(actor=actor, edge=edge))
         recorder.write('timeline_origin', 0., dict(host_monotonic=origin, wall_clock=time.time()))
         recorder.write('audio_health', 0., dict(state='starting' if audio else 'disabled'))
         print(f'DUET LIVE • Space advances • R retries body calibration • Q stops • {output}', flush=True)
